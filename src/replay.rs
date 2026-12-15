@@ -419,6 +419,31 @@ fn verify_replay_connection(
         });
     }
     let comparison = if let Some(output_path) = output {
+        match std::fs::metadata(output_path) {
+            Ok(metadata) if metadata.is_file() => {}
+            Ok(_) => {
+                return Err(VerifyReplayFailure {
+                    error: Phase4Error::Io {
+                        message: format!(
+                            "output file for verification is not a regular file: {}",
+                            output_path.display()
+                        ),
+                    },
+                    output: None,
+                });
+            }
+            Err(error) => {
+                return Err(VerifyReplayFailure {
+                    error: Phase4Error::Io {
+                        message: format!(
+                            "cannot open output file for verification '{}': {error}",
+                            output_path.display()
+                        ),
+                    },
+                    output: None,
+                });
+            }
+        }
         let file = match File::open(output_path) {
             Ok(file) => file,
             Err(error) => {
@@ -433,6 +458,31 @@ fn verify_replay_connection(
                 });
             }
         };
+        match file.metadata() {
+            Ok(metadata) if metadata.is_file() => {}
+            Ok(_) => {
+                return Err(VerifyReplayFailure {
+                    error: Phase4Error::Io {
+                        message: format!(
+                            "output file for verification is not a regular file: {}",
+                            output_path.display()
+                        ),
+                    },
+                    output: None,
+                });
+            }
+            Err(error) => {
+                return Err(VerifyReplayFailure {
+                    error: Phase4Error::Io {
+                        message: format!(
+                            "cannot inspect opened output file for verification '{}': {error}",
+                            output_path.display()
+                        ),
+                    },
+                    output: None,
+                });
+            }
+        }
         let mut comparator = OutputComparator::new(file);
         let replay =
             match replay_connection(conn, manifest.body().ingestion_id.as_str(), &mut comparator) {

@@ -6,6 +6,7 @@ use crate::jsonl::{
 use crate::publication::{AtomicNewFile, build_and_publish_replay_pair};
 use crate::reconstruct::{Phase4Error, reconstruct_to_writer};
 use crate::replay::{OutputComparison, replay_to_writer, verify_replay_manifest_detailed};
+use crate::replay_manifest::MAX_MANIFEST_BYTES;
 use crate::safe_path::DatasetRoot;
 use crate::store::{
     CheckpointView, Store, StoreError, StoreIngestOutcome, StoreInspection, VerifyReport,
@@ -14,7 +15,7 @@ use crate::validation::{EXIT_IO, EXIT_OK, MAX_DOCUMENT_BYTES, validate_file};
 use clap::{Parser, Subcommand, ValueEnum};
 use serde::Serialize;
 use std::ffi::OsString;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Parser)]
@@ -797,6 +798,49 @@ fn render_verify_replay_report(
     }
 }
 
+fn read_manifest_bounded(manifest: &Path) -> Result<Vec<u8>, Phase4Error> {
+    let io_failure = |error: &dyn std::fmt::Display| Phase4Error::Io {
+        message: format!(
+            "cannot read replay manifest file '{}': {error}",
+            manifest.display()
+        ),
+    };
+    let metadata = std::fs::metadata(manifest).map_err(|error| io_failure(&error))?;
+    if !metadata.is_file() {
+        return Err(Phase4Error::Io {
+            message: format!(
+                "replay manifest path is not a regular file: {}",
+                manifest.display()
+            ),
+        });
+    }
+    if metadata.len() > MAX_MANIFEST_BYTES as u64 {
+        return Err(Phase4Error::ManifestInvalid {
+            message: format!("manifest exceeds maximum size of {MAX_MANIFEST_BYTES} bytes"),
+        });
+    }
+    let file = std::fs::File::open(manifest).map_err(|error| io_failure(&error))?;
+    let opened_metadata = file.metadata().map_err(|error| io_failure(&error))?;
+    if !opened_metadata.is_file() {
+        return Err(Phase4Error::Io {
+            message: format!(
+                "replay manifest path is not a regular file: {}",
+                manifest.display()
+            ),
+        });
+    }
+    let mut bytes = Vec::new();
+    file.take((MAX_MANIFEST_BYTES as u64) + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| io_failure(&error))?;
+    if bytes.len() > MAX_MANIFEST_BYTES {
+        return Err(Phase4Error::ManifestInvalid {
+            message: format!("manifest exceeds maximum size of {MAX_MANIFEST_BYTES} bytes"),
+        });
+    }
+    Ok(bytes)
+}
+
 fn run_verify_replay_command(
     stdout: &mut impl Write,
     stderr: &mut impl Write,
@@ -805,15 +849,9 @@ fn run_verify_replay_command(
     output: Option<&Path>,
     format: OutputFormat,
 ) -> u8 {
-    let manifest_bytes = match std::fs::read(manifest) {
+    let manifest_bytes = match read_manifest_bounded(manifest) {
         Ok(bytes) => bytes,
-        Err(error) => {
-            let phase_error = Phase4Error::Io {
-                message: format!(
-                    "cannot read replay manifest file '{}': {error}",
-                    manifest.display()
-                ),
-            };
+        Err(phase_error) => {
             let report = failure_verify_replay_report(&phase_error, None);
             let exit_code = phase_error.exit_code();
             let rendered = match render_verify_replay_report(format, &report) {

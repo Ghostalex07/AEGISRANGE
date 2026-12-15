@@ -1097,235 +1097,183 @@ fn load_meta(conn: &Connection) -> Result<SchemaMeta, StoreError> {
     }
 }
 
+fn expected_schema_statement(kind: &str, name: &str) -> Option<String> {
+    SCHEMA_DDL.split(';').find_map(|statement| {
+        let normalized = normalize_sql(statement);
+        let prefix = format!("CREATE {kind} {name} ");
+        normalized
+            .starts_with(&prefix)
+            .then_some(normalized)
+            .filter(|value| kind.eq_ignore_ascii_case("index") || value.contains(" ("))
+    })
+}
+
 fn validate_schema_structure(
     conn: &Connection,
     include_source_tables: bool,
 ) -> Result<(), StoreError> {
-    const EXPECTED_COLUMNS: &[(&str, &[(&str, i64)])] = &[
-        (
-            "schema_meta",
-            &[
-                ("singleton", 1),
-                ("schema_version", 0),
-                ("hash_contract", 0),
-                ("hash_algorithm", 0),
-            ],
-        ),
-        (
-            "ingestions",
-            &[
-                ("ingestion_id", 1),
-                ("dataset_path", 0),
-                ("config_fingerprint", 0),
-                ("max_file_bytes", 0),
-                ("max_record_bytes", 0),
-                ("max_records", 0),
-                ("initial_source_size", 0),
-                ("status", 0),
-                ("complete", 0),
-                ("failure_code", 0),
-                ("failure_message", 0),
-            ],
-        ),
-        (
-            "checkpoints",
-            &[
-                ("ingestion_id", 1),
-                ("next_offset", 0),
-                ("next_line_number", 0),
-                ("record_count", 0),
-                ("empty_line_count", 0),
-                ("prefix_hash", 0),
-                ("last_record_hash", 0),
-                ("config_fingerprint", 0),
-                ("schema_contract", 0),
-                ("hash_contract", 0),
-            ],
-        ),
-        (
-            "records",
-            &[
-                ("ingestion_id", 1),
-                ("record_index", 2),
-                ("line_number", 0),
-                ("payload_start", 0),
-                ("payload_len", 0),
-                ("payload_end", 0),
-                ("terminator", 0),
-                ("terminator_len", 0),
-                ("next_offset", 0),
-                ("payload", 0),
-                ("payload_hash", 0),
-                ("record_hash", 0),
-                ("validation_status", 0),
-                ("issue_code", 0),
-                ("issue_message", 0),
-            ],
-        ),
-        (
-            "empty_lines",
-            &[
-                ("ingestion_id", 1),
-                ("line_number", 2),
-                ("payload_start", 0),
-                ("terminator", 0),
-                ("terminator_len", 0),
-                ("next_offset", 0),
-            ],
-        ),
-        (
-            "source_identities",
-            &[
-                ("ingestion_id", 1),
-                ("source_contract", 0),
-                ("full_source_hash", 0),
-                ("source_size", 0),
-            ],
-        ),
-        ("legacy_source_ingestions", &[("ingestion_id", 1)]),
+    const BASE_TABLES: [&str; 5] = [
+        "schema_meta",
+        "ingestions",
+        "checkpoints",
+        "records",
+        "empty_lines",
     ];
-    for (table, expected) in EXPECTED_COLUMNS {
-        if !include_source_tables
-            && (*table == "source_identities" || *table == "legacy_source_ingestions")
-        {
-            continue;
-        }
-        let mut stmt = conn
-            .prepare(&format!("PRAGMA table_info({table})"))
-            .map_err(|error| StoreError::corrupt(format!("cannot inspect {table}: {error}")))?;
-        let actual = stmt
-            .query_map([], |row| {
-                Ok((row.get::<_, String>(1)?, row.get::<_, i64>(5)?))
-            })
-            .map_err(|error| StoreError::corrupt(format!("cannot inspect {table}: {error}")))?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|error| StoreError::corrupt(format!("cannot read {table}: {error}")))?;
-        let matches = actual.len() == expected.len()
-            && actual.iter().zip(expected.iter()).all(
-                |((name, pk), (expected_name, expected_pk))| {
-                    name == expected_name && pk == expected_pk
-                },
-            );
-        if !matches {
-            return Err(StoreError::corrupt(format!(
-                "store schema table '{table}' does not match aegis.store/v1 columns or primary key"
-            )));
-        }
-    }
-    let fk_tables: &[&str] = if include_source_tables {
-        &[
-            "checkpoints",
-            "records",
-            "empty_lines",
-            "source_identities",
+    const SOURCE_TABLES: [&str; 2] = ["source_identities", "legacy_source_ingestions"];
+    const EXPLICIT_INDEXES: [(&str, &str); 2] = [
+        ("idx_records_ingestion_start", "records"),
+        ("idx_empty_lines_ingestion_start", "empty_lines"),
+    ];
+    const AUTO_INDEXES: [(&str, &str); 7] = [
+        ("sqlite_autoindex_ingestions_1", "ingestions"),
+        ("sqlite_autoindex_ingestions_2", "ingestions"),
+        ("sqlite_autoindex_checkpoints_1", "checkpoints"),
+        ("sqlite_autoindex_records_1", "records"),
+        ("sqlite_autoindex_empty_lines_1", "empty_lines"),
+        ("sqlite_autoindex_source_identities_1", "source_identities"),
+        (
+            "sqlite_autoindex_legacy_source_ingestions_1",
             "legacy_source_ingestions",
-        ]
-    } else {
-        &["checkpoints", "records", "empty_lines"]
-    };
-    for table in fk_tables {
-        let mut stmt = conn
-            .prepare(&format!("PRAGMA foreign_key_list({table})"))
-            .map_err(|error| StoreError::corrupt(format!("cannot inspect FK {table}: {error}")))?;
-        let fks = stmt
-            .query_map([], |row| {
-                Ok((
-                    row.get::<_, String>(2)?,
-                    row.get::<_, String>(3)?,
-                    row.get::<_, String>(4)?,
-                    row.get::<_, String>(6)?,
-                ))
-            })
-            .map_err(|error| StoreError::corrupt(format!("cannot inspect FK {table}: {error}")))?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|error| StoreError::corrupt(format!("cannot read FK {table}: {error}")))?;
-        let valid = fks.len() == 1
-            && fks[0].0 == "ingestions"
-            && fks[0].1 == "ingestion_id"
-            && fks[0].2 == "ingestion_id"
-            && fks[0].3.eq_ignore_ascii_case("CASCADE");
-        if !valid {
-            return Err(StoreError::corrupt(format!(
-                "store schema table '{table}' has an unexpected foreign key definition"
-            )));
-        }
-    }
-    for index in [
-        "idx_records_ingestion_start",
-        "idx_empty_lines_ingestion_start",
-    ] {
-        let exists: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?1",
-                params![index],
-                |row| row.get(0),
-            )
-            .map_err(|error| {
-                StoreError::corrupt(format!("cannot inspect index {index}: {error}"))
-            })?;
-        if exists != 1 {
-            return Err(StoreError::corrupt(format!(
-                "store schema index '{index}' is missing"
-            )));
-        }
-    }
-    let required_checks: &[(&str, &[&str])] = &[
-        (
-            "ingestions",
-            &[
-                "CHECK(max_file_bytes >= 0)",
-                "CHECK(status IN ('in_progress', 'complete', 'failed'))",
-                "CHECK((status = 'complete' AND complete = 1)",
-                "CHECK((status = 'failed' AND failure_code IS NOT NULL",
-            ],
         ),
-        (
-            "checkpoints",
-            &["CHECK(next_offset >= 0)", "CHECK(next_line_number >= 1)"],
-        ),
-        (
-            "records",
-            &[
-                "CHECK(length(payload) = payload_len)",
-                "CHECK(payload_end = payload_start + payload_len)",
-                "CHECK(next_offset = payload_end + terminator_len)",
-                "CHECK(validation_status IN ('valid', 'invalid'))",
-            ],
-        ),
-        (
-            "empty_lines",
-            &[
-                "CHECK(next_offset = payload_start + terminator_len)",
-                "CHECK(terminator IN ('LF', 'CRLF'))",
-            ],
-        ),
-        ("source_identities", &["CHECK(source_size >= 0)"]),
     ];
-    for (table, checks) in required_checks {
-        if !include_source_tables && *table == "source_identities" {
-            continue;
-        }
-        let sql: Option<String> = conn
-            .query_row(
-                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?1",
-                params![table],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(|error| StoreError::corrupt(format!("cannot inspect DDL {table}: {error}")))?;
-        let Some(sql) = sql else {
-            return Err(StoreError::corrupt(format!(
-                "store schema table '{table}' has no DDL"
-            )));
-        };
-        let normalized = normalize_sql(&sql);
-        for check in *checks {
-            if !normalized.contains(&normalize_sql(check)) {
+
+    let mut required_tables: Vec<&str> = BASE_TABLES.to_vec();
+    let mut allowed_tables: Vec<&str> = BASE_TABLES.to_vec();
+    allowed_tables.extend_from_slice(&SOURCE_TABLES);
+    if include_source_tables {
+        required_tables.extend_from_slice(&SOURCE_TABLES);
+    }
+    let mut allowed_indexes: Vec<(&str, &str)> = EXPLICIT_INDEXES.to_vec();
+    allowed_indexes.extend_from_slice(&AUTO_INDEXES);
+    let mut required_indexes: Vec<(&str, &str)> = EXPLICIT_INDEXES.to_vec();
+    required_indexes.extend(
+        AUTO_INDEXES
+            .iter()
+            .copied()
+            .filter(|(_, table)| include_source_tables || !SOURCE_TABLES.contains(table)),
+    );
+
+    let mut stmt = conn
+        .prepare("SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name")
+        .map_err(|error| {
+            StoreError::corrupt(format!("cannot inspect store schema objects: {error}"))
+        })?;
+    let objects = stmt
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, Option<String>>(3)?,
+            ))
+        })
+        .map_err(|error| {
+            StoreError::corrupt(format!("cannot inspect store schema objects: {error}"))
+        })?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| {
+            StoreError::corrupt(format!("cannot read store schema objects: {error}"))
+        })?;
+
+    let mut seen_tables = Vec::new();
+    let mut seen_indexes = Vec::new();
+    for (object_type, name, table_name, sql) in &objects {
+        match object_type.as_str() {
+            "table" => {
+                if !allowed_tables.contains(&name.as_str()) {
+                    return Err(StoreError::corrupt(format!(
+                        "store schema contains unexpected table '{name}'"
+                    )));
+                }
+                if table_name != name {
+                    return Err(StoreError::corrupt(format!(
+                        "store schema table '{name}' has unexpected tbl_name '{table_name}'"
+                    )));
+                }
+                let expected = expected_schema_statement("TABLE", name).ok_or_else(|| {
+                    StoreError::corrupt(format!("expected schema table '{name}' is unavailable"))
+                })?;
+                let Some(sql) = sql else {
+                    return Err(StoreError::corrupt(format!(
+                        "store schema table '{name}' has no DDL"
+                    )));
+                };
+                if normalize_sql(sql) != expected {
+                    return Err(StoreError::corrupt(format!(
+                        "store schema table '{name}' does not match aegis.store/v1 DDL"
+                    )));
+                }
+                seen_tables.push(name.as_str());
+            }
+            "index" => {
+                let expected = allowed_indexes
+                    .iter()
+                    .find(|(index, _)| *index == name)
+                    .copied()
+                    .ok_or_else(|| {
+                        StoreError::corrupt(format!(
+                            "store schema contains unexpected index '{name}'"
+                        ))
+                    })?;
+                if table_name != expected.1 {
+                    return Err(StoreError::corrupt(format!(
+                        "store schema index '{name}' targets unexpected table '{table_name}'"
+                    )));
+                }
+                if name.starts_with("sqlite_autoindex_") {
+                    if sql.is_some() {
+                        return Err(StoreError::corrupt(format!(
+                            "store schema autoindex '{name}' has unexpected DDL"
+                        )));
+                    }
+                } else {
+                    let expected_ddl =
+                        expected_schema_statement("INDEX", name).ok_or_else(|| {
+                            StoreError::corrupt(format!(
+                                "expected schema index '{name}' is unavailable"
+                            ))
+                        })?;
+                    let Some(sql) = sql else {
+                        return Err(StoreError::corrupt(format!(
+                            "store schema index '{name}' has no DDL"
+                        )));
+                    };
+                    if normalize_sql(sql) != expected_ddl {
+                        return Err(StoreError::corrupt(format!(
+                            "store schema index '{name}' does not match aegis.store/v1 DDL"
+                        )));
+                    }
+                }
+                seen_indexes.push(name.as_str());
+            }
+            other => {
                 return Err(StoreError::corrupt(format!(
-                    "store schema table '{table}' is missing expected constraint {check}"
+                    "store schema contains unsupported object type '{other}' ('{name}')"
                 )));
             }
         }
+    }
+    seen_tables.sort_unstable();
+    required_tables.sort_unstable();
+    if required_tables
+        .iter()
+        .any(|table| !seen_tables.contains(table))
+    {
+        return Err(StoreError::corrupt(
+            "store schema tables do not contain all required aegis.store/v1 tables",
+        ));
+    }
+    seen_indexes.sort_unstable();
+    let mut required_index_names: Vec<&str> =
+        required_indexes.iter().map(|(index, _)| *index).collect();
+    required_index_names.sort_unstable();
+    if required_index_names
+        .iter()
+        .any(|index| !seen_indexes.contains(index))
+    {
+        return Err(StoreError::corrupt(
+            "store schema indexes do not contain all required aegis.store/v1 indexes",
+        ));
     }
     Ok(())
 }

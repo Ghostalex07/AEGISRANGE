@@ -6,6 +6,11 @@ use crate::reconstruct::{Phase4Error, VerificationLevel};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
+/// Hard upper bound on a serialized replay manifest accepted by parsers and
+/// CLI reads. Canonical v1 manifests are far smaller; enforcing the bound
+/// before parsing keeps manifest input strictly bounded in memory.
+pub const MAX_MANIFEST_BYTES: usize = 64 * 1024;
+
 const FULL_KEYS: [&str; 16] = [
     "byte_count",
     "empty_line_count",
@@ -547,6 +552,7 @@ impl<'a> FlatParser<'a> {
     }
 
     fn parse_object(&mut self) -> Result<BTreeMap<String, ParsedValue>, Phase4Error> {
+        self.skip_whitespace();
         self.expect_byte(b'{')?;
         let mut fields = BTreeMap::new();
         self.skip_whitespace();
@@ -660,6 +666,11 @@ fn parse_manifest_with_derived_checks(
     bytes: &[u8],
     check_derived_values: bool,
 ) -> Result<ParsedManifest, Phase4Error> {
+    if bytes.len() > MAX_MANIFEST_BYTES {
+        return Err(manifest_invalid(format!(
+            "manifest exceeds maximum size of {MAX_MANIFEST_BYTES} bytes"
+        )));
+    }
     if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
         return Err(manifest_invalid("manifest must not start with a UTF-8 BOM"));
     }

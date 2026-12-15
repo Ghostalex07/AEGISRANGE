@@ -5,6 +5,8 @@ pub const HASH_CONTRACT: &str = "aegis.raw.v1";
 pub const STORE_SCHEMA_VERSION: &str = "aegis.store/v1";
 pub const SOURCE_CONTRACT: &str = "aegis.source.v1";
 pub const JSON_DEPTH_CONTRACT: &str = "json-depth-containers-127";
+pub const REPLAY_CONTRACT: &str = "aegis.replay.v1";
+pub const MANIFEST_CONTRACT: &str = "aegis.replay.manifest.v1";
 
 const DOMAIN_PAYLOAD: &[u8] = b"aegis.raw.payload.v1\0";
 const DOMAIN_RECORD: &[u8] = b"aegis.raw.evidence.v1\0";
@@ -12,6 +14,9 @@ const DOMAIN_PREFIX: &[u8] = b"aegis.raw.prefix.v1\0";
 const DOMAIN_SOURCE: &[u8] = b"aegis.raw.source.v1\0";
 const DOMAIN_CONFIG: &[u8] = b"aegis.config.v1\0";
 const DOMAIN_INGESTION: &[u8] = b"aegis.ingestion.v1\0";
+const DOMAIN_REPLAY_CONFIG: &[u8] = b"aegis.replay.config.v1\0";
+const DOMAIN_MANIFEST_HASH: &[u8] = b"aegis.replay.manifest-hash.v1\0";
+const DOMAIN_REPLAY_ID: &[u8] = b"aegis.replay.id.v1\0";
 
 fn prefixed_hex(hash: &blake3::Hash) -> String {
     format!("blake3:{}", hash.to_hex())
@@ -135,4 +140,41 @@ pub fn ingestion_id(dataset_path: &str, config_fingerprint: &str) -> String {
     let digest = hasher.finalize();
     let hex = digest.to_hex();
     format!("ing_{}", &hex.as_str()[..32])
+}
+
+/// Fingerprint binding the exact-byte replay contract and its fixed mode.
+pub fn replay_config_fingerprint() -> String {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(DOMAIN_REPLAY_CONFIG);
+    update_length_prefixed(&mut hasher, REPLAY_CONTRACT.as_bytes());
+    update_length_prefixed(&mut hasher, b"exact_bytes");
+    prefixed_hex(&hasher.finalize())
+}
+
+/// Canonical manifest body hash, excluding `manifest_hash` and `replay_id`.
+pub fn manifest_hash(canonical_body_bytes: &[u8]) -> String {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(DOMAIN_MANIFEST_HASH);
+    hasher.update(canonical_body_bytes);
+    prefixed_hex(&hasher.finalize())
+}
+
+/// Deterministic replay identifier derived from the manifest body hash string.
+pub fn replay_id(manifest_hash_value: &str) -> String {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(DOMAIN_REPLAY_ID);
+    update_length_prefixed(&mut hasher, manifest_hash_value.as_bytes());
+    let digest = hasher.finalize();
+    let hex = digest.to_hex();
+    format!("rep_{}", &hex.as_str()[..32])
+}
+
+pub(crate) fn is_valid_blake3_hash(value: &str) -> bool {
+    let Some(hex) = value.strip_prefix("blake3:") else {
+        return false;
+    };
+    hex.len() == 64
+        && hex
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }

@@ -29,6 +29,14 @@ impl VerificationLevel {
             Self::LegacyMigratedInternalOnly => "legacy_migrated_internal_only",
         }
     }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "modern_source_verified" => Some(Self::ModernSourceVerified),
+            "legacy_migrated_internal_only" => Some(Self::LegacyMigratedInternalOnly),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, thiserror::Error)]

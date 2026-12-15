@@ -8,6 +8,7 @@ pub mod ingest;
 pub mod jsonl;
 pub mod publication;
 pub mod reconstruct;
+pub mod replay_manifest;
 pub mod safe_path;
 pub mod store;
 pub mod validation;

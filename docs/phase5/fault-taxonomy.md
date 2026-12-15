@@ -37,7 +37,7 @@ A taxonomy entry does not add a new JSON operation automatically. The v1 operati
 
 | Fault | Meaning | Realization | Scope |
 |---|---|---|---|
-| Timestamp shift | Move a timestamp by a signed delta | `shift_timestamp` (`delta_ms`, strict RFC 3339 subset) | Planned for P5.3 with contract in `transformation-model.md`; no detected time zone guessing |
+| Timestamp shift | Move a timestamp by a signed delta | `shift_timestamp` (`delta_ms`, strict RFC 3339 subset) | Implemented Phase 5.3 with contract in `transformation-model.md`; no detected time zone guessing |
 | Timestamp formatting/precision change | Change `Z`/offset, fractional precision or notation | `replace_value` with explicit literal, or canonical UTC normalization by `shift_timestamp` | Literal supported; arbitrary timestamp parser only for the documented strict subset |
 | Timestamp removal/null/type change | Missing or wrong-type timestamp | `remove_field` or `replace_value` | Supported |
 | Clock/ingest-time corruption | Alter ingestion metadata/host clock | — | Out of scope; ingestion times are not stored in evidence records and are not replayed |

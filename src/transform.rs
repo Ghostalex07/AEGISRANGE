@@ -1,6 +1,9 @@
 #![allow(dead_code)] // Internal engine/spool APIs are exercised by tests and consumed in Phase 5.3.
 
-use crate::experiment_contract::{ExperimentLimits, Selector};
+use crate::experiment_contract::{
+    ExperimentDefinition, ExperimentLimits, JsonValue, MAX_JSON_DEPTH, Selector, Transformation,
+    canonicalize_json_value, parse_json_value,
+};
 use crate::hashing::{
     ExperimentStreamHasher, experiment_selector_rank, is_valid_blake3_hash, payload_hash,
     record_hash,
@@ -10,7 +13,7 @@ use crate::replay::ReplayRecord;
 use crate::validation::{EXIT_IO, EXIT_TRANSFORMATION_FAILED};
 use serde::Serialize;
 use std::cmp::Ordering;
-use std::collections::BinaryHeap;
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -24,6 +27,13 @@ const CODE_TARGET_MISSING: &str = "TRANSFORM_TARGET_MISSING";
 const CODE_WRITER_STATE: &str = "TRANSFORM_WRITER_STATE";
 const CODE_SPOOL_IO_ERROR: &str = "TRANSFORM_SPOOL_IO_ERROR";
 const CODE_INTERNAL_STATE: &str = "TRANSFORM_INTERNAL_STATE";
+const CODE_RECORD_JSON_INVALID: &str = "TRANSFORM_RECORD_JSON_INVALID";
+const CODE_JSON_DEPTH_EXCEEDED: &str = "TRANSFORM_JSON_DEPTH_EXCEEDED";
+const CODE_TYPE_MISMATCH: &str = "TRANSFORM_TYPE_MISMATCH";
+const CODE_TARGET_EXISTS: &str = "TRANSFORM_TARGET_EXISTS";
+const CODE_ORDER_INVALID: &str = "TRANSFORM_ORDER_INVALID";
+const CODE_TIMESTAMP_INVALID: &str = "TRANSFORM_TIMESTAMP_INVALID";
+const CODE_TIMESTAMP_OVERFLOW: &str = "TRANSFORM_TIMESTAMP_OVERFLOW";
 
 const SPOOL_MAGIC: &[u8; 8] = b"AEGS5S01";
 static NEXT_SPOOL_ID: AtomicU64 = AtomicU64::new(0);
@@ -1263,6 +1273,15 @@ impl TempSpool {
         }
         Ok(reader)
     }
+
+    pub(crate) fn reader_at(&self, offset: u64) -> Result<SpoolReader, TransformError> {
+        let file = self.file.try_clone().map_err(spool_error)?;
+        Ok(SpoolReader {
+            file,
+            offset,
+            max_payload_len: self.max_payload_len,
+        })
+    }
 }
 
 impl Drop for TempSpool {
@@ -1278,6 +1297,10 @@ pub(crate) struct SpoolReader {
 }
 
 impl SpoolReader {
+    pub(crate) fn offset(&self) -> u64 {
+        self.offset
+    }
+
     fn read_exact(&mut self, buffer: &mut [u8]) -> Result<(), TransformError> {
         #[cfg(unix)]
         {
@@ -1954,11 +1977,11 @@ pub(crate) trait TransformOperation {
     ) -> Result<u64, TransformError>;
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct PipelineReport {
-    pub(crate) initial: StreamStats,
-    pub(crate) steps: Vec<StepSummary>,
-    pub(crate) output: StreamStats,
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PipelineReport {
+    pub initial: StreamStats,
+    pub steps: Vec<StepSummary>,
+    pub output: StreamStats,
 }
 
 fn wrap_step_error(error: TransformError, context: &StepContext<'_>) -> TransformError {
@@ -2077,6 +2100,1174 @@ where
         steps: summaries,
         output: output_stats,
     })
+}
+
+#[derive(Debug)]
+struct OperationFailure {
+    code: &'static str,
+    message: String,
+}
+
+impl OperationFailure {
+    fn new(code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+
+    fn target_missing(message: impl Into<String>) -> Self {
+        Self::new(CODE_TARGET_MISSING, message)
+    }
+
+    fn type_mismatch(message: impl Into<String>) -> Self {
+        Self::new(CODE_TYPE_MISMATCH, message)
+    }
+}
+
+fn ensure_json_depth(value: &JsonValue) -> Result<(), OperationFailure> {
+    let mut stack = vec![(value, 1usize)];
+    while let Some((current, depth)) = stack.pop() {
+        if depth > MAX_JSON_DEPTH {
+            return Err(OperationFailure::new(
+                CODE_JSON_DEPTH_EXCEEDED,
+                format!("derived record JSON exceeds maximum depth of {MAX_JSON_DEPTH} containers"),
+            ));
+        }
+        let next_depth = depth.saturating_add(1);
+        match current {
+            JsonValue::Array(items) => {
+                for item in items {
+                    if matches!(item, JsonValue::Array(_) | JsonValue::Object(_)) {
+                        stack.push((item, next_depth));
+                    }
+                }
+            }
+            JsonValue::Object(object) => {
+                for item in object.values() {
+                    if matches!(item, JsonValue::Array(_) | JsonValue::Object(_)) {
+                        stack.push((item, next_depth));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn decode_pointer(pointer: &str) -> Result<(Vec<String>, String), OperationFailure> {
+    if pointer.is_empty() || !pointer.starts_with('/') {
+        return Err(OperationFailure::target_missing(
+            "malformed JSON Pointer for mutation target",
+        ));
+    }
+    let mut tokens = Vec::new();
+    for raw in pointer[1..].split('/') {
+        let mut decoded = String::new();
+        let mut chars = raw.chars();
+        while let Some(character) = chars.next() {
+            if character == '~' {
+                match chars.next() {
+                    Some('0') => decoded.push('~'),
+                    Some('1') => decoded.push('/'),
+                    _ => {
+                        return Err(OperationFailure::target_missing(
+                            "malformed JSON Pointer escape",
+                        ));
+                    }
+                }
+            } else {
+                decoded.push(character);
+            }
+        }
+        tokens.push(decoded);
+    }
+    let final_token = tokens.pop().ok_or_else(|| {
+        OperationFailure::target_missing("JSON Pointer must identify an object member")
+    })?;
+    Ok((tokens, final_token))
+}
+
+fn parse_array_index(token: &str) -> Result<usize, OperationFailure> {
+    let bytes = token.as_bytes();
+    let malformed = bytes.is_empty()
+        || (bytes.len() > 1 && bytes[0] == b'0')
+        || !bytes.iter().all(u8::is_ascii_digit);
+    if malformed {
+        return Err(OperationFailure::target_missing(format!(
+            "array index '{token}' is malformed"
+        )));
+    }
+    token.parse::<usize>().map_err(|_| {
+        OperationFailure::target_missing(format!("array index '{token}' is out of range"))
+    })
+}
+
+fn resolve_parent_mut<'a>(
+    current: &'a mut JsonValue,
+    tokens: &[String],
+) -> Result<&'a mut JsonValue, OperationFailure> {
+    let Some((first, rest)) = tokens.split_first() else {
+        return Ok(current);
+    };
+    match current {
+        JsonValue::Object(object) => {
+            let next = object.get_mut(first).ok_or_else(|| {
+                OperationFailure::target_missing(format!(
+                    "object member '{first}' does not exist on pointer path"
+                ))
+            })?;
+            resolve_parent_mut(next, rest)
+        }
+        JsonValue::Array(items) => {
+            let index = parse_array_index(first)?;
+            let next = items.get_mut(index).ok_or_else(|| {
+                OperationFailure::target_missing(format!(
+                    "array index {first} is out of range on pointer path"
+                ))
+            })?;
+            resolve_parent_mut(next, rest)
+        }
+        _ => Err(OperationFailure::target_missing(
+            "pointer path traverses a scalar or null value",
+        )),
+    }
+}
+
+fn resolve_parent_ref<'a>(
+    current: &'a JsonValue,
+    tokens: &[String],
+) -> Result<&'a JsonValue, OperationFailure> {
+    let Some((first, rest)) = tokens.split_first() else {
+        return Ok(current);
+    };
+    match current {
+        JsonValue::Object(object) => {
+            let next = object.get(first).ok_or_else(|| {
+                OperationFailure::target_missing(format!(
+                    "object member '{first}' does not exist on pointer path"
+                ))
+            })?;
+            resolve_parent_ref(next, rest)
+        }
+        JsonValue::Array(items) => {
+            let index = parse_array_index(first)?;
+            let next = items.get(index).ok_or_else(|| {
+                OperationFailure::target_missing(format!(
+                    "array index {first} is out of range on pointer path"
+                ))
+            })?;
+            resolve_parent_ref(next, rest)
+        }
+        _ => Err(OperationFailure::target_missing(
+            "pointer path traverses a scalar or null value",
+        )),
+    }
+}
+
+fn get_member_mut<'a>(
+    root: &'a mut JsonValue,
+    pointer: &str,
+) -> Result<&'a mut JsonValue, OperationFailure> {
+    let (parent_tokens, key) = decode_pointer(pointer)?;
+    let parent = resolve_parent_mut(root, &parent_tokens)?;
+    match parent {
+        JsonValue::Object(object) => object
+            .get_mut(&key)
+            .ok_or_else(|| OperationFailure::target_missing("target object member does not exist")),
+        _ => Err(OperationFailure::type_mismatch(
+            "JSON Pointer endpoint must identify an object member",
+        )),
+    }
+}
+
+fn remove_member(root: &mut JsonValue, pointer: &str) -> Result<JsonValue, OperationFailure> {
+    let (parent_tokens, key) = decode_pointer(pointer)?;
+    let parent = resolve_parent_mut(root, &parent_tokens)?;
+    match parent {
+        JsonValue::Object(object) => object
+            .remove(&key)
+            .ok_or_else(|| OperationFailure::target_missing("target object member does not exist")),
+        _ => Err(OperationFailure::type_mismatch(
+            "JSON Pointer endpoint must identify an object member",
+        )),
+    }
+}
+
+fn insert_member(
+    root: &mut JsonValue,
+    pointer: &str,
+    value: JsonValue,
+) -> Result<(), OperationFailure> {
+    let (parent_tokens, key) = decode_pointer(pointer)?;
+    let parent = resolve_parent_mut(root, &parent_tokens)?;
+    match parent {
+        JsonValue::Object(object) => {
+            if object.contains_key(&key) {
+                return Err(OperationFailure::new(
+                    CODE_TARGET_EXISTS,
+                    "target object member already exists",
+                ));
+            }
+            object.insert(key, value);
+            Ok(())
+        }
+        _ => Err(OperationFailure::type_mismatch(
+            "JSON Pointer endpoint must identify an object member",
+        )),
+    }
+}
+
+fn rename_member(root: &mut JsonValue, from: &str, to: &str) -> Result<(), OperationFailure> {
+    let (source_parent_tokens, source_key) = decode_pointer(from)?;
+    let (destination_parent_tokens, destination_key) = decode_pointer(to)?;
+    let source_parent = resolve_parent_ref(root, &source_parent_tokens)?;
+    match source_parent {
+        JsonValue::Object(object) => {
+            if !object.contains_key(&source_key) {
+                return Err(OperationFailure::target_missing(
+                    "rename source object member does not exist",
+                ));
+            }
+        }
+        _ => {
+            return Err(OperationFailure::type_mismatch(
+                "rename source endpoint must identify an object member",
+            ));
+        }
+    }
+    let destination_parent = resolve_parent_ref(root, &destination_parent_tokens)?;
+    match destination_parent {
+        JsonValue::Object(object) => {
+            if object.contains_key(&destination_key) {
+                return Err(OperationFailure::new(
+                    CODE_TARGET_EXISTS,
+                    "rename destination object member already exists",
+                ));
+            }
+        }
+        _ => {
+            return Err(OperationFailure::type_mismatch(
+                "rename destination endpoint must identify an object member",
+            ));
+        }
+    }
+    let mut source_tokens = source_parent_tokens;
+    source_tokens.push(source_key);
+    if destination_parent_tokens.starts_with(&source_tokens) {
+        return Err(OperationFailure::type_mismatch(
+            "rename destination cannot be inside the value being moved",
+        ));
+    }
+    let mut candidate = root.clone();
+    let moved = remove_member(&mut candidate, from)?;
+    insert_member(&mut candidate, to, moved)?;
+    *root = candidate;
+    Ok(())
+}
+
+fn apply_field_operation<F>(
+    context: &StepContext<'_>,
+    input: &TempSpool,
+    output: &mut TempSpool,
+    selector: &Selector,
+    mut mutate: F,
+) -> Result<u64, TransformError>
+where
+    F: FnMut(&mut JsonValue) -> Result<(), OperationFailure>,
+{
+    let selected = context.resolve_selector(selector)?;
+    let mut reader = input.reader()?;
+    let mut working_index = 0u64;
+    let mut selected_position = 0usize;
+    while let Some(frame) = reader.next_frame()? {
+        match frame {
+            WorkingFrame::EmptyLine(empty) => {
+                output.append(&WorkingFrame::EmptyLine(empty))?;
+            }
+            WorkingFrame::Record(mut frame) => {
+                let source_line_number = frame.record.lineage().source_line_number();
+                let selected_here = selected.get(selected_position) == Some(&working_index);
+                if selected_here {
+                    selected_position += 1;
+                    let source_record_index = frame.record.lineage().source_record_index();
+                    let mut value = parse_json_value(frame.record.payload()).map_err(|error| {
+                        context.error_with_line(
+                            Some(working_index),
+                            Some(source_record_index),
+                            Some(source_line_number),
+                            CODE_RECORD_JSON_INVALID,
+                            error.to_string(),
+                        )
+                    })?;
+                    mutate(&mut value).map_err(|failure| {
+                        context.error_with_line(
+                            Some(working_index),
+                            Some(source_record_index),
+                            Some(source_line_number),
+                            failure.code,
+                            failure.message,
+                        )
+                    })?;
+                    ensure_json_depth(&value).map_err(|failure| {
+                        context.error_with_line(
+                            Some(working_index),
+                            Some(source_record_index),
+                            Some(source_line_number),
+                            failure.code,
+                            failure.message,
+                        )
+                    })?;
+                    let bytes = canonicalize_json_value(&value).map_err(|error| {
+                        context.error_with_line(
+                            Some(working_index),
+                            Some(source_record_index),
+                            Some(source_line_number),
+                            CODE_RECORD_JSON_INVALID,
+                            error.to_string(),
+                        )
+                    })?;
+                    frame
+                        .record
+                        .apply_canonical(bytes, context.application())
+                        .map_err(|error| {
+                            context.error_with_line(
+                                Some(working_index),
+                                Some(source_record_index),
+                                Some(source_line_number),
+                                CODE_FRAME_INVALID,
+                                error.to_string(),
+                            )
+                        })?;
+                }
+                output.append(&WorkingFrame::Record(frame))?;
+                working_index = working_index.checked_add(1).ok_or_else(|| {
+                    context.error_with_line(
+                        Some(working_index),
+                        None,
+                        Some(source_line_number),
+                        CODE_INTERNAL_STATE,
+                        "working record index overflow",
+                    )
+                })?;
+            }
+        }
+    }
+    if selected_position != selected.len() {
+        return Err(context.error(
+            None,
+            None,
+            CODE_INTERNAL_STATE,
+            "selector target was not reached in the working stream",
+        ));
+    }
+    u64::try_from(selected.len()).map_err(|_| {
+        context.error(
+            None,
+            None,
+            CODE_INTERNAL_STATE,
+            "affected record count overflow",
+        )
+    })
+}
+
+fn apply_drop_record(
+    context: &StepContext<'_>,
+    input: &TempSpool,
+    output: &mut TempSpool,
+    selector: &Selector,
+) -> Result<u64, TransformError> {
+    let selected = context.resolve_selector(selector)?;
+    let mut reader = input.reader()?;
+    let mut working_index = 0u64;
+    let mut selected_position = 0usize;
+    while let Some(frame) = reader.next_frame()? {
+        match frame {
+            WorkingFrame::EmptyLine(empty) => {
+                output.append(&WorkingFrame::EmptyLine(empty))?;
+            }
+            WorkingFrame::Record(frame) => {
+                let source_line_number = frame.record.lineage().source_line_number();
+                let selected_here = selected.get(selected_position) == Some(&working_index);
+                if selected_here {
+                    selected_position += 1;
+                } else {
+                    output.append(&WorkingFrame::Record(frame))?;
+                }
+                working_index = working_index.checked_add(1).ok_or_else(|| {
+                    context.error_with_line(
+                        Some(working_index),
+                        None,
+                        Some(source_line_number),
+                        CODE_INTERNAL_STATE,
+                        "working record index overflow",
+                    )
+                })?;
+            }
+        }
+    }
+    if selected_position != selected.len() {
+        return Err(context.error(
+            None,
+            None,
+            CODE_INTERNAL_STATE,
+            "selector target was not reached in the working stream",
+        ));
+    }
+    u64::try_from(selected.len()).map_err(|_| {
+        context.error(
+            None,
+            None,
+            CODE_INTERNAL_STATE,
+            "affected record count overflow",
+        )
+    })
+}
+
+fn apply_duplicate_record(
+    context: &StepContext<'_>,
+    input: &TempSpool,
+    output: &mut TempSpool,
+    selector: &Selector,
+) -> Result<u64, TransformError> {
+    let selected = context.resolve_selector(selector)?;
+    let mut max_ordinals: BTreeMap<u64, u64> = BTreeMap::new();
+    {
+        let mut reader = input.reader()?;
+        while let Some(frame) = reader.next_frame()? {
+            if let WorkingFrame::Record(frame) = frame {
+                let lineage = frame.record.lineage();
+                let entry = max_ordinals
+                    .entry(lineage.source_record_index())
+                    .or_insert(0);
+                *entry = (*entry).max(lineage.copy_ordinal());
+            }
+        }
+    }
+    let mut reader = input.reader()?;
+    let mut working_index = 0u64;
+    let mut selected_position = 0usize;
+    while let Some(frame) = reader.next_frame()? {
+        match frame {
+            WorkingFrame::EmptyLine(empty) => {
+                output.append(&WorkingFrame::EmptyLine(empty))?;
+            }
+            WorkingFrame::Record(frame) => {
+                let source_line_number = frame.record.lineage().source_line_number();
+                let selected_here = selected.get(selected_position) == Some(&working_index);
+                if selected_here {
+                    selected_position += 1;
+                    let terminator = frame.slot_terminator;
+                    let source_index = frame.record.lineage().source_record_index();
+                    let next_ordinal = {
+                        let entry = max_ordinals.get_mut(&source_index).ok_or_else(|| {
+                            context.error_with_line(
+                                Some(working_index),
+                                Some(source_index),
+                                Some(source_line_number),
+                                CODE_INTERNAL_STATE,
+                                "duplicate source was not present in the pre-scan",
+                            )
+                        })?;
+                        let next = entry.checked_add(1).ok_or_else(|| {
+                            context.error_with_line(
+                                Some(working_index),
+                                Some(source_index),
+                                Some(source_line_number),
+                                CODE_INTERNAL_STATE,
+                                "copy ordinal overflow",
+                            )
+                        })?;
+                        *entry = next;
+                        next
+                    };
+                    let mut copy = frame.clone();
+                    copy.record.lineage.copy_ordinal = next_ordinal;
+                    copy.record.lineage.last_application = Some(context.application());
+                    if terminator == Terminator::None {
+                        let mut original = frame;
+                        original.slot_terminator = Terminator::Lf;
+                        original.record.lineage.last_application = Some(context.application());
+                        output.append(&WorkingFrame::Record(original))?;
+                        copy.slot_terminator = Terminator::None;
+                        output.append(&WorkingFrame::Record(copy))?;
+                    } else {
+                        output.append(&WorkingFrame::Record(frame))?;
+                        copy.slot_terminator = terminator;
+                        output.append(&WorkingFrame::Record(copy))?;
+                    }
+                } else {
+                    output.append(&WorkingFrame::Record(frame))?;
+                }
+                working_index = working_index.checked_add(1).ok_or_else(|| {
+                    context.error_with_line(
+                        Some(working_index),
+                        None,
+                        Some(source_line_number),
+                        CODE_INTERNAL_STATE,
+                        "working record index overflow",
+                    )
+                })?;
+            }
+        }
+    }
+    if selected_position != selected.len() {
+        return Err(context.error(
+            None,
+            None,
+            CODE_INTERNAL_STATE,
+            "selector target was not reached in the working stream",
+        ));
+    }
+    u64::try_from(selected.len()).map_err(|_| {
+        context.error(
+            None,
+            None,
+            CODE_INTERNAL_STATE,
+            "affected record count overflow",
+        )
+    })
+}
+
+fn apply_reorder_records(
+    context: &StepContext<'_>,
+    input: &TempSpool,
+    output: &mut TempSpool,
+    order: &[u64],
+) -> Result<u64, TransformError> {
+    if order.len() < 2 {
+        return Err(context.error(
+            None,
+            None,
+            CODE_ORDER_INVALID,
+            "reorder order must contain at least 2 unique indices",
+        ));
+    }
+    let mut seen = BTreeSet::new();
+    for &source_index in order {
+        if !seen.insert(source_index) {
+            return Err(context.error(
+                None,
+                None,
+                CODE_ORDER_INVALID,
+                "reorder order entries must be unique",
+            ));
+        }
+        if source_index >= context.record_count {
+            return Err(context.error(
+                None,
+                None,
+                CODE_TARGET_MISSING,
+                format!(
+                    "reorder index {source_index} is out of range for {} records",
+                    context.record_count
+                ),
+            ));
+        }
+    }
+    let mut slots = order.to_vec();
+    slots.sort_unstable();
+    let mut slot_to_source = BTreeMap::new();
+    for (&slot, &source_index) in slots.iter().zip(order.iter()) {
+        slot_to_source.insert(slot, source_index);
+    }
+    let mut record_offsets =
+        Vec::with_capacity(usize::try_from(context.record_count).map_err(|_| {
+            context.error(
+                None,
+                None,
+                CODE_INTERNAL_STATE,
+                "record count cannot be represented for reorder",
+            )
+        })?);
+    {
+        let mut reader = input.reader()?;
+        loop {
+            let frame_offset = reader.offset();
+            let Some(frame) = reader.next_frame()? else {
+                break;
+            };
+            if matches!(frame, WorkingFrame::Record(_)) {
+                record_offsets.push(frame_offset);
+            }
+        }
+    }
+    if record_offsets.len() as u64 != context.record_count {
+        return Err(context.error(
+            None,
+            None,
+            CODE_INTERNAL_STATE,
+            "record offset index does not match working record count",
+        ));
+    }
+    let mut reader = input.reader()?;
+    let mut working_index = 0u64;
+    while let Some(frame) = reader.next_frame()? {
+        match frame {
+            WorkingFrame::EmptyLine(empty) => {
+                output.append(&WorkingFrame::EmptyLine(empty))?;
+            }
+            WorkingFrame::Record(current_frame) => {
+                let source_line_number = current_frame.record.lineage().source_line_number();
+                if let Some(&source_index) = slot_to_source.get(&working_index) {
+                    let source_offset =
+                        *record_offsets.get(source_index as usize).ok_or_else(|| {
+                            context.error_with_line(
+                                None,
+                                None,
+                                Some(source_line_number),
+                                CODE_INTERNAL_STATE,
+                                "reorder source record offset missing",
+                            )
+                        })?;
+                    let mut source_reader = input.reader_at(source_offset)?;
+                    let Some(WorkingFrame::Record(mut source_frame)) =
+                        source_reader.next_frame()?
+                    else {
+                        return Err(context.error_with_line(
+                            None,
+                            None,
+                            Some(source_line_number),
+                            CODE_INTERNAL_STATE,
+                            "reorder source offset did not point to a record frame",
+                        ));
+                    };
+                    source_frame.slot_terminator = current_frame.slot_terminator;
+                    source_frame.record.lineage.last_application = Some(context.application());
+                    output.append(&WorkingFrame::Record(source_frame))?;
+                } else {
+                    output.append(&WorkingFrame::Record(current_frame))?;
+                }
+                working_index = working_index.checked_add(1).ok_or_else(|| {
+                    context.error_with_line(
+                        Some(working_index),
+                        None,
+                        Some(source_line_number),
+                        CODE_INTERNAL_STATE,
+                        "working record index overflow",
+                    )
+                })?;
+            }
+        }
+    }
+    if working_index != context.record_count {
+        return Err(context.error(
+            None,
+            None,
+            CODE_INTERNAL_STATE,
+            "reorder did not traverse all records",
+        ));
+    }
+    u64::try_from(order.len()).map_err(|_| {
+        context.error(
+            None,
+            None,
+            CODE_INTERNAL_STATE,
+            "affected record count overflow",
+        )
+    })
+}
+
+fn parse_timestamp_digits(bytes: &[u8], start: usize, length: usize) -> Option<u32> {
+    let end = start.checked_add(length)?;
+    let slice = bytes.get(start..end)?;
+    let mut value = 0u32;
+    for &byte in slice {
+        if !byte.is_ascii_digit() {
+            return None;
+        }
+        value = value.checked_mul(10)?.checked_add(u32::from(byte - b'0'))?;
+    }
+    Some(value)
+}
+
+fn is_leap_year(year: i64) -> bool {
+    (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
+}
+
+fn days_in_month(year: i64, month: i64) -> i64 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if is_leap_year(year) => 29,
+        2 => 28,
+        _ => 0,
+    }
+}
+
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let adjusted_year = year - i64::from(month <= 2);
+    let era = if adjusted_year >= 0 {
+        adjusted_year
+    } else {
+        adjusted_year - 399
+    } / 400;
+    let year_of_era = adjusted_year - era * 400;
+    let shifted_month = month + if month > 2 { -3 } else { 9 };
+    let day_of_year = (153 * shifted_month + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
+}
+
+fn civil_from_days(days: i64) -> (i64, i64, i64) {
+    let shifted = days + 719_468;
+    let era = if shifted >= 0 {
+        shifted
+    } else {
+        shifted - 146_096
+    } / 146_097;
+    let day_of_era = shifted - era * 146_097;
+    let year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let mut year = year_of_era + era * 400;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let shifted_month = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * shifted_month + 2) / 5 + 1;
+    let month = shifted_month + if shifted_month < 10 { 3 } else { -9 };
+    if month <= 2 {
+        year += 1;
+    }
+    (year, month, day)
+}
+
+fn parse_timestamp(input: &str) -> Result<(i128, u32), OperationFailure> {
+    let invalid = || {
+        OperationFailure::new(
+            CODE_TIMESTAMP_INVALID,
+            "timestamp does not match the strict supported RFC 3339 subset",
+        )
+    };
+    let bytes = input.as_bytes();
+    if bytes.len() < 20 || bytes.len() > 40 {
+        return Err(invalid());
+    }
+    if bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || bytes[10] != b'T'
+        || bytes[13] != b':'
+        || bytes[16] != b':'
+    {
+        return Err(invalid());
+    }
+    let year = parse_timestamp_digits(bytes, 0, 4).ok_or_else(invalid)?;
+    let month = parse_timestamp_digits(bytes, 5, 2).ok_or_else(invalid)?;
+    let day = parse_timestamp_digits(bytes, 8, 2).ok_or_else(invalid)?;
+    let hour = parse_timestamp_digits(bytes, 11, 2).ok_or_else(invalid)?;
+    let minute = parse_timestamp_digits(bytes, 14, 2).ok_or_else(invalid)?;
+    let second = parse_timestamp_digits(bytes, 17, 2).ok_or_else(invalid)?;
+    let year = i64::from(year);
+    let month = i64::from(month);
+    let day = i64::from(day);
+    if !(1..=9999).contains(&year)
+        || !(1..=12).contains(&month)
+        || day < 1
+        || day > days_in_month(year, month)
+        || hour > 23
+        || minute > 59
+        || second > 59
+    {
+        return Err(invalid());
+    }
+    let mut position = 19usize;
+    let mut fraction_width = 0u32;
+    let mut fraction_ns = 0u32;
+    if bytes.get(position) == Some(&b'.') {
+        position += 1;
+        let fraction_start = position;
+        while position < bytes.len() && bytes[position].is_ascii_digit() {
+            position += 1;
+        }
+        let width = position - fraction_start;
+        if !(1..=9).contains(&width) {
+            return Err(invalid());
+        }
+        let mut value = parse_timestamp_digits(bytes, fraction_start, width).ok_or_else(invalid)?;
+        for _ in width..9 {
+            value = value.checked_mul(10).ok_or_else(invalid)?;
+        }
+        fraction_width = u32::try_from(width).map_err(|_| invalid())?;
+        fraction_ns = value;
+    }
+    let offset_seconds: i64 = match bytes.get(position).copied() {
+        Some(b'Z') => {
+            position += 1;
+            0
+        }
+        Some(sign @ (b'+' | b'-')) => {
+            if position + 6 != bytes.len() || bytes[position + 3] != b':' {
+                return Err(invalid());
+            }
+            let offset_hour = parse_timestamp_digits(bytes, position + 1, 2).ok_or_else(invalid)?;
+            let offset_minute =
+                parse_timestamp_digits(bytes, position + 4, 2).ok_or_else(invalid)?;
+            if offset_hour > 23 || offset_minute > 59 {
+                return Err(invalid());
+            }
+            if sign == b'-' && offset_hour == 0 && offset_minute == 0 {
+                return Err(invalid());
+            }
+            position += 6;
+            let magnitude = i64::from(offset_hour) * 3600 + i64::from(offset_minute) * 60;
+            if sign == b'+' { magnitude } else { -magnitude }
+        }
+        _ => return Err(invalid()),
+    };
+    if position != bytes.len() {
+        return Err(OperationFailure::new(
+            CODE_TIMESTAMP_INVALID,
+            "timestamp has trailing data after the RFC 3339 value",
+        ));
+    }
+    let days = i128::from(days_from_civil(year, month, day));
+    let local_seconds = days
+        .checked_mul(86_400)
+        .and_then(|value| value.checked_add(i128::from(hour * 3600 + minute * 60 + second)))
+        .ok_or_else(|| {
+            OperationFailure::new(CODE_TIMESTAMP_OVERFLOW, "timestamp arithmetic overflow")
+        })?;
+    let utc_seconds = local_seconds
+        .checked_sub(i128::from(offset_seconds))
+        .ok_or_else(|| {
+            OperationFailure::new(CODE_TIMESTAMP_OVERFLOW, "timestamp arithmetic overflow")
+        })?;
+    let utc_ns = utc_seconds
+        .checked_mul(1_000_000_000)
+        .and_then(|value| value.checked_add(i128::from(fraction_ns)))
+        .ok_or_else(|| {
+            OperationFailure::new(CODE_TIMESTAMP_OVERFLOW, "timestamp arithmetic overflow")
+        })?;
+    Ok((utc_ns, fraction_width))
+}
+
+fn shift_timestamp_value(input: &str, delta_ms: i64) -> Result<String, OperationFailure> {
+    let (utc_ns, fraction_width) = parse_timestamp(input)?;
+    let delta_ns = i128::from(delta_ms).checked_mul(1_000_000).ok_or_else(|| {
+        OperationFailure::new(CODE_TIMESTAMP_OVERFLOW, "timestamp delta overflow")
+    })?;
+    let shifted_ns = utc_ns.checked_add(delta_ns).ok_or_else(|| {
+        OperationFailure::new(CODE_TIMESTAMP_OVERFLOW, "timestamp arithmetic overflow")
+    })?;
+    let seconds = shifted_ns.div_euclid(1_000_000_000);
+    let nanosecond_remainder = shifted_ns.rem_euclid(1_000_000_000) as u64;
+    let days = seconds.div_euclid(86_400);
+    let second_of_day = seconds.rem_euclid(86_400) as i64;
+    let days_i64 = i64::try_from(days).map_err(|_| {
+        OperationFailure::new(CODE_TIMESTAMP_OVERFLOW, "timestamp result is out of range")
+    })?;
+    let (year, month, day) = civil_from_days(days_i64);
+    if !(1..=9999).contains(&year) {
+        return Err(OperationFailure::new(
+            CODE_TIMESTAMP_OVERFLOW,
+            "timestamp result is outside years 0001..=9999",
+        ));
+    }
+    let divisor = 10u64.pow(9 - fraction_width);
+    if !nanosecond_remainder.is_multiple_of(divisor) {
+        return Err(OperationFailure::new(
+            CODE_TIMESTAMP_INVALID,
+            "shifted timestamp cannot be represented with the input fractional digit width",
+        ));
+    }
+    let hour = second_of_day / 3600;
+    let minute = (second_of_day % 3600) / 60;
+    let second = second_of_day % 60;
+    let fraction_digits = format!("{nanosecond_remainder:09}");
+    let fraction = if fraction_width == 0 {
+        String::new()
+    } else {
+        format!(".{}", &fraction_digits[..fraction_width as usize])
+    };
+    Ok(format!(
+        "{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}{fraction}Z"
+    ))
+}
+
+#[derive(Debug, Clone)]
+enum Operation {
+    RemoveField {
+        id: String,
+        selector: Selector,
+        pointer: String,
+    },
+    AddField {
+        id: String,
+        selector: Selector,
+        pointer: String,
+        value: JsonValue,
+    },
+    RenameField {
+        id: String,
+        selector: Selector,
+        from: String,
+        to: String,
+    },
+    ReplaceValue {
+        id: String,
+        selector: Selector,
+        pointer: String,
+        value: JsonValue,
+    },
+    TruncateString {
+        id: String,
+        selector: Selector,
+        pointer: String,
+        max_bytes: u64,
+    },
+    ShiftTimestamp {
+        id: String,
+        selector: Selector,
+        pointer: String,
+        delta_ms: i64,
+    },
+    DropRecord {
+        id: String,
+        selector: Selector,
+    },
+    DuplicateRecord {
+        id: String,
+        selector: Selector,
+    },
+    ReorderRecords {
+        id: String,
+        order: Vec<u64>,
+    },
+}
+
+impl Operation {
+    fn from_transformation(transformation: &Transformation) -> Self {
+        match transformation {
+            Transformation::RemoveField {
+                id,
+                selector,
+                pointer,
+            } => Self::RemoveField {
+                id: id.clone(),
+                selector: selector.clone(),
+                pointer: pointer.clone(),
+            },
+            Transformation::AddField {
+                id,
+                selector,
+                pointer,
+                value,
+            } => Self::AddField {
+                id: id.clone(),
+                selector: selector.clone(),
+                pointer: pointer.clone(),
+                value: value.clone(),
+            },
+            Transformation::RenameField {
+                id,
+                selector,
+                from,
+                to,
+            } => Self::RenameField {
+                id: id.clone(),
+                selector: selector.clone(),
+                from: from.clone(),
+                to: to.clone(),
+            },
+            Transformation::ReplaceValue {
+                id,
+                selector,
+                pointer,
+                value,
+            } => Self::ReplaceValue {
+                id: id.clone(),
+                selector: selector.clone(),
+                pointer: pointer.clone(),
+                value: value.clone(),
+            },
+            Transformation::TruncateString {
+                id,
+                selector,
+                pointer,
+                max_bytes,
+            } => Self::TruncateString {
+                id: id.clone(),
+                selector: selector.clone(),
+                pointer: pointer.clone(),
+                max_bytes: *max_bytes,
+            },
+            Transformation::ShiftTimestamp {
+                id,
+                selector,
+                pointer,
+                delta_ms,
+            } => Self::ShiftTimestamp {
+                id: id.clone(),
+                selector: selector.clone(),
+                pointer: pointer.clone(),
+                delta_ms: *delta_ms,
+            },
+            Transformation::DropRecord { id, selector } => Self::DropRecord {
+                id: id.clone(),
+                selector: selector.clone(),
+            },
+            Transformation::DuplicateRecord { id, selector } => Self::DuplicateRecord {
+                id: id.clone(),
+                selector: selector.clone(),
+            },
+            Transformation::ReorderRecords { id, order } => Self::ReorderRecords {
+                id: id.clone(),
+                order: order.clone(),
+            },
+        }
+    }
+}
+
+impl TransformOperation for Operation {
+    fn transform_id(&self) -> &str {
+        match self {
+            Self::RemoveField { id, .. }
+            | Self::AddField { id, .. }
+            | Self::RenameField { id, .. }
+            | Self::ReplaceValue { id, .. }
+            | Self::TruncateString { id, .. }
+            | Self::ShiftTimestamp { id, .. }
+            | Self::DropRecord { id, .. }
+            | Self::DuplicateRecord { id, .. }
+            | Self::ReorderRecords { id, .. } => id,
+        }
+    }
+
+    fn op(&self) -> &'static str {
+        match self {
+            Self::RemoveField { .. } => "remove_field",
+            Self::AddField { .. } => "add_field",
+            Self::RenameField { .. } => "rename_field",
+            Self::ReplaceValue { .. } => "replace_value",
+            Self::TruncateString { .. } => "truncate_string",
+            Self::ShiftTimestamp { .. } => "shift_timestamp",
+            Self::DropRecord { .. } => "drop_record",
+            Self::DuplicateRecord { .. } => "duplicate_record",
+            Self::ReorderRecords { .. } => "reorder_records",
+        }
+    }
+
+    fn apply(
+        &self,
+        context: &StepContext<'_>,
+        input: &TempSpool,
+        output: &mut TempSpool,
+    ) -> Result<u64, TransformError> {
+        match self {
+            Self::RemoveField {
+                selector, pointer, ..
+            } => apply_field_operation(context, input, output, selector, |value| {
+                remove_member(value, pointer)?;
+                Ok(())
+            }),
+            Self::AddField {
+                selector,
+                pointer,
+                value,
+                ..
+            } => apply_field_operation(context, input, output, selector, |record| {
+                insert_member(record, pointer, value.clone())
+            }),
+            Self::RenameField {
+                selector, from, to, ..
+            } => apply_field_operation(context, input, output, selector, |record| {
+                rename_member(record, from, to)
+            }),
+            Self::ReplaceValue {
+                selector,
+                pointer,
+                value,
+                ..
+            } => apply_field_operation(context, input, output, selector, |record| {
+                let member = get_member_mut(record, pointer)?;
+                *member = value.clone();
+                Ok(())
+            }),
+            Self::TruncateString {
+                selector,
+                pointer,
+                max_bytes,
+                ..
+            } => apply_field_operation(context, input, output, selector, |record| {
+                let member = get_member_mut(record, pointer)?;
+                let JsonValue::String(text) = member else {
+                    return Err(OperationFailure::type_mismatch(
+                        "truncate_string target must be a JSON string",
+                    ));
+                };
+                let limit = usize::try_from(*max_bytes).unwrap_or(usize::MAX);
+                if text.len() > limit {
+                    if limit == 0 {
+                        text.clear();
+                    } else {
+                        let mut end = limit;
+                        while !text.is_char_boundary(end) {
+                            end -= 1;
+                        }
+                        text.truncate(end);
+                    }
+                }
+                Ok(())
+            }),
+            Self::ShiftTimestamp {
+                selector,
+                pointer,
+                delta_ms,
+                ..
+            } => apply_field_operation(context, input, output, selector, |record| {
+                let member = get_member_mut(record, pointer)?;
+                let JsonValue::String(text) = member else {
+                    return Err(OperationFailure::type_mismatch(
+                        "shift_timestamp target must be a JSON string",
+                    ));
+                };
+                let shifted = shift_timestamp_value(text, *delta_ms)?;
+                *text = shifted;
+                Ok(())
+            }),
+            Self::DropRecord { selector, .. } => {
+                apply_drop_record(context, input, output, selector)
+            }
+            Self::DuplicateRecord { selector, .. } => {
+                apply_duplicate_record(context, input, output, selector)
+            }
+            Self::ReorderRecords { order, .. } => {
+                apply_reorder_records(context, input, output, order)
+            }
+        }
+    }
+}
+
+/// Apply the transformations declared in a validated experiment definition to an
+/// input frame stream and write the derived stream incrementally.
+///
+/// This is a library-only Phase 5.3 integration point: it does not open SQLite,
+/// publish files, create manifests, verify output or expose a CLI `experiment run`
+/// command. The caller supplies the verified input frames and a trusted spool
+/// directory; `PipelineReport` exposes step summaries/stream hashes for later
+/// Phase 5.4 integration.
+pub fn execute_experiment_definition<I, W>(
+    definition: &ExperimentDefinition,
+    frames: I,
+    spool_dir: &Path,
+    output: &mut W,
+) -> Result<PipelineReport, TransformError>
+where
+    I: IntoIterator<Item = Result<InputFrame, TransformError>>,
+    W: Write,
+{
+    let operations: Vec<Operation> = definition
+        .transformations()
+        .iter()
+        .map(Operation::from_transformation)
+        .collect();
+    run_pipeline(
+        frames,
+        &operations,
+        definition.limits(),
+        definition.seed(),
+        spool_dir,
+        output,
+    )
 }
 
 #[cfg(test)]
@@ -2906,5 +4097,148 @@ mod tests {
             assert!(path.exists());
         }
         assert!(!path.exists(), "spool file must be removed on drop");
+    }
+
+    #[test]
+    fn real_duplicate_and_reorder_operations_preserve_lineage_and_copy_ordinals() {
+        let dir = tempdir().expect("tempdir");
+        let payloads: [&[u8]; 2] = [b"{\"a\":1}", b"{\"b\":2}"];
+        let frames = vec![
+            record(0, 1, payloads[0], Terminator::Lf),
+            record(1, 2, payloads[1], Terminator::Lf),
+        ];
+        let (input, input_stats) =
+            load_input(frames.into_iter().map(Ok), dir.path()).expect("load input");
+        let dup_context = StepContext {
+            step_index: 0,
+            transform_id: "T-dup",
+            op: "duplicate_record",
+            seed: 42,
+            limits: limits(),
+            record_count: input_stats.record_count,
+            empty_line_count: input_stats.empty_line_count,
+        };
+        let dup_operation = Operation::DuplicateRecord {
+            id: "T-dup".to_owned(),
+            selector: Selector::All,
+        };
+        let mut duplicate_spool =
+            TempSpool::create_limited(dir.path(), limits()).expect("duplicate spool");
+        assert_eq!(
+            dup_operation
+                .apply(&dup_context, &input, &mut duplicate_spool)
+                .expect("duplicate"),
+            2
+        );
+        let duplicate_stats = scan_spool(&duplicate_spool).expect("scan duplicate");
+        assert_eq!(duplicate_stats.record_count, 4);
+        let mut reader = duplicate_spool.reader().expect("reader");
+        let mut identities = Vec::new();
+        while let Some(frame) = reader.next_frame().expect("duplicate frame") {
+            let WorkingFrame::Record(frame) = frame else {
+                panic!("expected record");
+            };
+            let lineage = frame.record.lineage();
+            identities.push((
+                lineage.source_record_index(),
+                lineage.copy_ordinal(),
+                lineage
+                    .last_application()
+                    .map(|app| app.transform_id().to_owned()),
+            ));
+            assert_eq!(
+                lineage.original_payload_hash(),
+                payload_hash(payloads[lineage.source_record_index() as usize])
+            );
+            assert_eq!(
+                lineage.original_record_hash(),
+                record_hash(
+                    payloads[lineage.source_record_index() as usize],
+                    Terminator::Lf
+                )
+            );
+            assert_eq!(frame.record.state(), PayloadState::Original);
+        }
+        assert_eq!(
+            identities,
+            vec![
+                (0, 0, None),
+                (0, 1, Some("T-dup".to_owned())),
+                (1, 0, None),
+                (1, 1, Some("T-dup".to_owned())),
+            ]
+        );
+
+        let reorder_context = StepContext {
+            step_index: 1,
+            transform_id: "T-reorder",
+            op: "reorder_records",
+            seed: 42,
+            limits: limits(),
+            record_count: duplicate_stats.record_count,
+            empty_line_count: duplicate_stats.empty_line_count,
+        };
+        let reorder_operation = Operation::ReorderRecords {
+            id: "T-reorder".to_owned(),
+            order: vec![3, 0, 2, 1],
+        };
+        let mut reordered =
+            TempSpool::create_limited(dir.path(), limits()).expect("reordered spool");
+        assert_eq!(
+            reorder_operation
+                .apply(&reorder_context, &duplicate_spool, &mut reordered)
+                .expect("reorder"),
+            4
+        );
+        let mut reader = reordered.reader().expect("reader");
+        let mut order = Vec::new();
+        while let Some(frame) = reader.next_frame().expect("reorder frame") {
+            let WorkingFrame::Record(frame) = frame else {
+                panic!("expected record");
+            };
+            let lineage = frame.record.lineage();
+            order.push((lineage.source_record_index(), lineage.copy_ordinal()));
+            assert_eq!(
+                lineage.last_application().map(|app| app.transform_id()),
+                Some("T-reorder")
+            );
+            assert_eq!(frame.record.state(), PayloadState::Original);
+        }
+        assert_eq!(order, vec![(1, 1), (0, 0), (1, 0), (0, 1)]);
+    }
+
+    #[test]
+    fn reorder_rejects_short_and_duplicate_order_lists_at_runtime() {
+        let dir = tempdir().expect("tempdir");
+        let frames = vec![
+            record(0, 1, b"{\"a\":1}", Terminator::Lf),
+            record(1, 2, b"{\"b\":2}", Terminator::Lf),
+        ];
+        let (input, stats) =
+            load_input(frames.into_iter().map(Ok), dir.path()).expect("load input");
+        let context = StepContext {
+            step_index: 0,
+            transform_id: "T-reorder",
+            op: "reorder_records",
+            seed: 42,
+            limits: limits(),
+            record_count: stats.record_count,
+            empty_line_count: stats.empty_line_count,
+        };
+        for order in [vec![0], vec![0, 0]] {
+            let operation = Operation::ReorderRecords {
+                id: "T-reorder".to_owned(),
+                order,
+            };
+            let mut output = TempSpool::create_limited(dir.path(), limits()).expect("output spool");
+            let error = operation
+                .apply(&context, &input, &mut output)
+                .expect_err("invalid order");
+            assert_eq!(error.code(), "TRANSFORM_ORDER_INVALID");
+            assert_eq!(error.exit_code(), 28);
+            let stats = scan_spool(&output).expect("scan rejected output");
+            assert_eq!(stats.record_count, 0);
+            assert_eq!(stats.byte_count, 0);
+        }
     }
 }

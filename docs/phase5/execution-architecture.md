@@ -1,6 +1,6 @@
 # Phase 5 — Execution Architecture
 
-**Status:** Phase 5.0 design; Phase 5.1 implemented `src/experiment_contract.rs` and `aegis experiment validate`; **Phase 5.2 implemented internal engine/writer infrastructure in `src/transform.rs`** (frame/record model, deterministic selectors, incremental `DerivedWriter` with limits, spool-backed ordered pipeline, test-only internal operation interface, step summaries/provenance primitives; see [phase5-2-report.md](phase5-2-report.md)). No `experiment run` CLI/operation semantics/manifests/publication/verification/comparison are implemented. Normative behavior is in `experiment-contract.md`, `transformation-model.md` and `provenance-and-integrity.md`.
+**Status:** Phase 5.0 design; Phase 5.1 implemented `src/experiment_contract.rs` and `aegis experiment validate`; Phase 5.2 implemented engine/writer infrastructure in `src/transform.rs` ([phase5-2-report.md](phase5-2-report.md)); **Phase 5.3 implemented all nine v1 operation semantics through the library-only `execute_experiment_definition` pipeline** ([phase5-3-report.md](phase5-3-report.md)). No `experiment run` CLI, SQLite/evidence snapshot integration, manifests/publication, verification or comparison is implemented. Normative behavior is in `experiment-contract.md`, `transformation-model.md` and `provenance-and-integrity.md`.
 
 ## 1. Recommended model: stateless experiment artifacts over read-only evidence
 
@@ -30,7 +30,7 @@ Proposed additive modules; no generic plugin framework:
 | Module | Responsibility |
 |---|---|
 | `src/experiment_contract.rs` | `aegis.experiment/v0.2` schema/types, strict bounded parsing, static validation, canonical JSON encoder, `definition_hash`/`experiment_id` |
-| `src/transform.rs` | **Phase 5.2 implemented:** input/working frame/record model, deterministic selectors, incremental `DerivedWriter`/limits, spool-backed internal ordered engine, step summaries/provenance primitives, shared canonical JSON use. **Still future (P5.3):** nine operation semantics/JSON Pointer mutation/structural frame-slot operations and experiment run integration |
+| `src/transform.rs` | **Phase 5.2 implemented:** input/working frame/record model, deterministic selectors, incremental `DerivedWriter`/limits, spool-backed internal ordered engine, step summaries/provenance primitives, shared canonical JSON use. **Phase 5.3 implemented:** all nine operation semantics, strict JSON Pointer mutation, structural frame-slot operations, timestamp integer parsing/arithmetic and library-only `execute_experiment_definition`. **Still future (P5.4):** `experiment run` CLI/store integration/manifests/publication |
 | `src/experiment_manifest.rs` | `aegis.experiment.manifest.v1` body/full types, canonical codec, strict bounded parser, manifest hash/run ID, embedded definition verification |
 | `src/experiment.rs` | `experiment validate/run/verify/compare` orchestration, read-only snapshot reuse, recomputation and structured reports |
 | `src/publication.rs` (small reuse) | Existing exclusive temp/no-replace/manifest-last pair primitives adapted with generic error/exit mapping or callbacks; no new publication protocol |
@@ -116,7 +116,7 @@ aegis experiment verify <STORE> <MANIFEST.json> [--output <FILE>] [--format text
 aegis experiment compare <STORE> <MANIFEST.json> [--format text|json]
 ```
 
-Only `experiment validate` is implemented in Phase 5.1 (`aegis.experiment/v0.2` strict definition validation; see [phase5-1-report.md](phase5-1-report.md)); `run`, `verify` and `compare` remain future proposals. `inspect` is not a separate v1 command: `verify --format json` exposes the verified definition, step/hash summary and binding; `compare --format json` exposes differences. This avoids a command that would display untrusted manifest metadata without verification.
+Only `experiment validate` CLI is implemented in Phase 5.1 (`aegis.experiment/v0.2` strict definition validation; see [phase5-1-report.md](phase5-1-report.md)); Phase 5.3 adds a library-only operation pipeline (`execute_experiment_definition`), while `run`, `verify` and `compare` CLI commands remain future proposals. `inspect` is not a separate v1 command: `verify --format json` exposes the verified definition, step/hash summary and binding; `compare --format json` exposes differences. This avoids a command that would display untrusted manifest metadata without verification.
 - Reasons for adjustments to the suggested command shapes: file-based manifest verification avoids requiring a SQLite experiment catalog; `verify` takes a manifest path instead of an experiment ID because IDs are content-derived and manifests are portable; `run` requires output+manifest files to avoid partial stdout and make provenance mandatory.
 - Error output follows existing CLI convention: deterministic typed issue codes/messages; stdout only for reports/status as controlled by format; BrokenPipe on success preserves exit code; stdout write failures exit 3; stderr failure never masks exit code. No ANSI/color/locale-dependent output.
 

@@ -1,6 +1,6 @@
 # Phase 5 — Implementation Plan (Phases 5.1–5.7)
 
-**Status:** Phase 5.0.1 architecture decisions approved and closed (2026-12-15). **Phase 5.1 completed** (experiment definition contract/validation; see [phase5-1-report.md](phase5-1-report.md)). **Phase 5.2 completed** infrastructure only (deterministic engine core/frame model/selectors/derived writer/spool/provenance primitives; see [phase5-2-report.md](phase5-2-report.md)); the nine operation semantics and later phases remain unimplemented and gated. Each phase has explicit scope, non-goals, acceptance criteria, tests, security requirements, expected files, dependencies and exit criteria.
+**Status:** Phase 5.0.1 architecture decisions approved and closed (2026-12-15). **Phase 5.1 completed** ([phase5-1-report.md](phase5-1-report.md)); **Phase 5.2 completed** engine/writer infrastructure ([phase5-2-report.md](phase5-2-report.md)); **Phase 5.3 completed** all nine deterministic operation primitives and library pipeline integration ([phase5-3-report.md](phase5-3-report.md)). `experiment run` CLI, SQLite evidence integration, manifests/publication, verify/compare and later phases remain unimplemented and gated. Each phase has explicit scope, non-goals, acceptance criteria, tests, security requirements, expected files, dependencies and exit criteria.
 
 ## Global constraints (all phases)
 
@@ -45,11 +45,13 @@
 
 ## Phase 5.3 — Fault injection primitives and complete v1 operation semantics
 
+**Status: completed** (see [phase5-3-report.md](phase5-3-report.md); all nine operations, framing/provenance/limits/composition tests; 20 new tests, 313 total; library-only public pipeline API; no CLI/SQLite/manifest/verify/compare).
+
 **Scope:** Complete all nine v1 operations and taxonomy recipes: `remove_field`, `add_field`, `rename_field`, `replace_value`, `truncate_string`, `shift_timestamp`, `drop_record`, `duplicate_record`, `reorder_records`; implement the actual JSON Pointer mutation and structural frame-slot rules (drop/duplicate/reorder preserving LF/CRLF/NONE/empty-line rules) through the Phase 5.2 internal engine integration points; strict preconditions/type/order/timestamp/golden tests; output limits enforcement (bytes/records/record bytes); duplicate amplification/strict UTF-8 truncation/timestamp arithmetic; comprehensive failure code coverage. No generic public operation/plugin API.
 
 **Non-goals:** No new op categories (raw byte, merge/split, regex predicates, line ending ops); no publication/verify; no detection rules.
 
-**Expected files:** `src/transform.rs` completion, `tests/transform_api.rs` expansion, `fixtures/phase5/` deterministic input/definition fixtures if useful, `docs/phase5/p5-3-report.md`.
+**Expected files:** `src/transform.rs` completion, `tests/transform_operations.rs` and module unit tests, `fixtures/phase5/` deterministic input/definition fixtures if useful, `docs/phase5/phase5-3-report.md`.
 
 **Tests/acceptance:** P5-TRN-002..015 all P0/P1 cases; edge cases missing/null/nested/arrays/conflicts/ordering/multiple transforms; timestamp strict subset/overflow/leap/precision; resource limits at exact boundaries; property tests for ops; no partial state/published output on failures; golden outputs pinned.
 

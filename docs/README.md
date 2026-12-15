@@ -18,13 +18,15 @@ English is the primary language for current project documentation. Historical Ph
 - [Phase 4 Closure Report and Benchmarks](phase4/p4-8-report.md) — implemented reconstruction/replay/verify-replay, hardening and measured results
 - [Phase 5.0 Design Report](phase5/report.md) — controlled fault injection research/design; Phase 5.0.1 decisions closed
 - [Phase 5.1 Implementation Report](phase5/phase5-1-report.md) — experiment definition contract/validator and deterministic identity
-- [Phase 5.2 Implementation Report](phase5/phase5-2-report.md) — internal deterministic engine/derived writer/selector/spool infrastructure (no operation semantics/run CLI yet)
+- [Phase 5.2 Implementation Report](phase5/phase5-2-report.md) — internal deterministic engine/derived writer/selector/spool infrastructure
+- [Phase 5.3 Implementation Report](phase5/phase5-3-report.md) — all nine v1 operation semantics and library-only pipeline (no `experiment run` CLI yet)
 
-## Phase 5 design, contract validation and Phase 5.2 internal engine infrastructure (operations/execution not implemented)
+## Phase 5 design, contract validation, engine infrastructure and operation primitives (run/manifests/execution not implemented)
 
 - [Phase 5 Report](phase5/report.md) — architecture, taxonomy, provenance, comparison, security and roadmap
 - [Phase 5.1 Implementation Report](phase5/phase5-1-report.md) — `aegis experiment validate`, strict experiment definition contract, canonicalization/hash/ID
-- [Phase 5.2 Implementation Report](phase5/phase5-2-report.md) — internal frame/record model, selectors, incremental `DerivedWriter`, limits, spool-backed ordered engine, provenance/step summaries (no v1 operations or run CLI)
+- [Phase 5.2 Implementation Report](phase5/phase5-2-report.md) — internal frame/record model, selectors, incremental `DerivedWriter`, limits, spool-backed ordered engine, provenance/step summaries
+- [Phase 5.3 Implementation Report](phase5/phase5-3-report.md) — all nine v1 operations, JSON Pointer semantics, UTF-8 truncation, integer timestamp shifting, framing/provenance/limits/composition tests and library-only `execute_experiment_definition` (no `experiment run` CLI/manifests/verify/compare)
 - [Phase 5 Research](phase5/research.md)
 - [Problem Definition](phase5/problem-definition.md)
 - [Fault Taxonomy](phase5/fault-taxonomy.md)

@@ -59,7 +59,7 @@ No dependency changes (`Cargo.toml`/`Cargo.lock` unchanged). New exit code 21 ad
 
 ## 9. GitHub delivery
 
-Repository public; branch `main`; commit and push recorded in the final delivery report and the remediation addendum in `docs/audits/PHASE32-INDEPENDENT-AUDIT.md`.
+Repository public; branch `main`; implementation commit `d8f9cbbc7faa63cc7df456624c2307a8aeb462f4` (`fix(phase3.2.1): harden verification and legacy migration`) pushed to https://github.com/Ghostalex07/AEGISRANGE. The audit remediation addendum and this report are updated in a follow-up documentation-only commit recording that implementation hash. Phase 4 not started.
 
 ## 10. Phase 4 readiness
 

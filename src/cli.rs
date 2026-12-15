@@ -3,6 +3,8 @@ use crate::ingest::{IngestIssue, IngestReport, IngestStatus, ingest_reader};
 use crate::jsonl::{
     DEFAULT_MAX_FILE_BYTES, DEFAULT_MAX_RECORD_BYTES, DEFAULT_MAX_RECORDS, JsonlLimits, Terminator,
 };
+use crate::publication::AtomicNewFile;
+use crate::reconstruct::reconstruct_to_writer;
 use crate::safe_path::DatasetRoot;
 use crate::store::{
     CheckpointView, Store, StoreError, StoreIngestOutcome, StoreInspection, VerifyReport,
@@ -85,6 +87,21 @@ enum StoreCommand {
         /// Path to the SQLite store file
         #[arg(value_name = "STORE")]
         store: PathBuf,
+    },
+
+    /// Reconstruct the exact original byte stream from stored evidence
+    Reconstruct {
+        /// Path to the SQLite store file
+        #[arg(value_name = "STORE")]
+        store: PathBuf,
+
+        /// Exact ingestion identifier (ing_...)
+        #[arg(value_name = "INGESTION_ID")]
+        ingestion_id: String,
+
+        /// Optional new output file (refuses existing targets)
+        #[arg(long, value_name = "FILE")]
+        output: Option<PathBuf>,
     },
 
     /// Explicitly migrate a legacy store to the current source identity schema
@@ -323,6 +340,11 @@ fn run_store_command(
                 error.exit_code()
             }
         },
+        StoreCommand::Reconstruct {
+            store,
+            ingestion_id,
+            output,
+        } => run_reconstruct_command(stdout, stderr, &store, &ingestion_id, output.as_deref()),
         StoreCommand::Migrate { store } => match Store::migrate(&store) {
             Ok(()) => {
                 let rendered = format!("OK store migrated {STORE_SCHEMA_VERSION}\n");
@@ -364,6 +386,44 @@ fn run_store_command(
                 }
             };
             write_rendered_output(stdout, stderr, EXIT_OK, &rendered)
+        }
+    }
+}
+
+fn run_reconstruct_command(
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+    store: &Path,
+    ingestion_id: &str,
+    output: Option<&Path>,
+) -> u8 {
+    if let Some(target) = output {
+        let mut atomic = match AtomicNewFile::create(target, store) {
+            Ok(atomic) => atomic,
+            Err(error) => {
+                let _ = write_validation_error(stderr, error.code(), &error.to_string());
+                return error.exit_code();
+            }
+        };
+        if let Err(error) = reconstruct_to_writer(store, ingestion_id, atomic.writer()) {
+            let _ = write_validation_error(stderr, error.code(), &error.to_string());
+            return error.exit_code();
+        }
+        match atomic.sync_and_publish() {
+            Ok(()) => EXIT_OK,
+            Err(error) => {
+                let _ = write_validation_error(stderr, error.code(), &error.to_string());
+                error.exit_code()
+            }
+        }
+    } else {
+        match reconstruct_to_writer(store, ingestion_id, stdout) {
+            Ok(_) => EXIT_OK,
+            Err(error) if error.write_error_kind() == Some(io::ErrorKind::BrokenPipe) => EXIT_OK,
+            Err(error) => {
+                let _ = write_validation_error(stderr, error.code(), &error.to_string());
+                error.exit_code()
+            }
         }
     }
 }

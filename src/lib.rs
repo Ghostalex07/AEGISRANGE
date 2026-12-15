@@ -6,6 +6,7 @@ pub mod experiment;
 pub mod hashing;
 pub mod ingest;
 pub mod jsonl;
+pub mod publication;
 pub mod reconstruct;
 pub mod safe_path;
 pub mod store;

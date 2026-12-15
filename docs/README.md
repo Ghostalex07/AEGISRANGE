@@ -30,8 +30,8 @@ English is the primary language for current project documentation. Historical Ph
 - [Research Notes and Benchmarks](phase4/research.md)
 - [ADR-0021: Deterministic Reconstruction and Stateless Replay (accepted)](decisions/0021-reconstruction-and-deterministic-replay.md)
 - Implementation reports: [P4-0](phase4/p4-0-report.md), [P4-1](phase4/p4-1-report.md), [P4-2](phase4/p4-2-report.md), [P4-3](phase4/p4-3-report.md), [P4-4](phase4/p4-4-report.md), [P4-5](phase4/p4-5-report.md), [P4-6](phase4/p4-6-report.md), [P4-7](phase4/p4-7-report.md), [P4-8](phase4/p4-8-report.md)
-- Audit remediation reports: [P4.1.1 integrity validation](phase4/p4-1-1-report.md), [P4.1.2 manifest/schema hardening](phase4/p4-1-2-report.md), [P4.1.3 docs/benchmarks](phase4/p4-1-3-report.md)
-- Audit and reproducer: [Phase 4 independent audit](audits/phase4-independent-audit.md), [reproducible benchmark script](../scripts/benchmark_phase4.py), [benchmark results](phase4/benchmark-results.json)
+- Audit remediation reports: [P4.1.1 integrity validation](phase4/p4-1-1-report.md), [P4.1.2 manifest/schema hardening](phase4/p4-1-2-report.md), [P4.1.3 docs/benchmarks](phase4/p4-1-3-report.md), [P4.1.4 re-audit closure](phase4/p4-1-4-report.md)
+- Audit and reproducer: [Phase 4 independent audit](audits/phase4-independent-audit.md), [Phase 4.1 independent re-audit](audits/phase4-1-independent-reaudit.md), [reproducible benchmark script](../scripts/benchmark_phase4.py), [benchmark results](phase4/benchmark-results.json)
 
 ## Architecture and roadmap
 
@@ -119,12 +119,15 @@ All ADRs live in [docs/decisions/](decisions/):
 - [P4.1.1 integrity validation report](phase4/p4-1-1-report.md)
 - [P4.1.2 manifest/schema hardening report](phase4/p4-1-2-report.md)
 - [P4.1.3 documentation and reproducible benchmarks report](phase4/p4-1-3-report.md)
+- [P4.1.4 re-audit closure report](phase4/p4-1-4-report.md)
 - [Phase 4 independent audit](audits/phase4-independent-audit.md)
+- [Phase 4.1 independent re-audit](audits/phase4-1-independent-reaudit.md)
 
 ## Audits and benchmarks
 
 - [Phase 0 report](PHASE0-REPORT.md)
 - [Phase 4 independent audit](audits/phase4-independent-audit.md)
+- [Phase 4.1 independent re-audit](audits/phase4-1-independent-reaudit.md)
 - [Reproducible benchmark runner](../scripts/benchmark_phase4.py) and [raw results](phase4/benchmark-results.json)
 - [Phase 1 technical audit](audits/PHASE1-TECHNICAL-AUDIT.md)
 - [Phase 3 independent audit + Phase 3.1/3.2 resolution sections](audits/PHASE3-INDEPENDENT-AUDIT.md) — original findings preserved

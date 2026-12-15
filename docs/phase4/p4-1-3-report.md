@@ -17,21 +17,21 @@
 
 - Added `scripts/benchmark_phase4.py` (Python standard library only; no production dependency): deterministically generates seven workloads in a temporary work directory, runs the release binary via `/usr/bin/time -f '%e %U %S %M'` for each operation, verifies replay/reconstruct bytes byte-for-byte and canonical manifest format, runs `verify-replay --output` asserting `verified:true`, and writes JSON with environment metadata, binary SHA-256, workloads, measurements, manifest hashes/IDs/counts.
 - Ran the committed tool against the release binary built from the current code and committed raw results at `docs/phase4/benchmark-results.json`.
-- **Environment recorded in results:** Linux 6.8.0-155-generic x86_64 (glibc 2.39), `AMD Ryzen 5 PRO 5675U with Radeon Graphics`, 12 online CPUs in affinity, `rustc 1.91.1 (ed61e7d7e 2025-11-07)`, release binary `target/release/aegis` SHA-256 `607e9159ae399db978f99e697652ddb599ad7d0b03d41ad7ab6c6ae3178e052b`, git HEAD at measurement `80a922ff10f9569cb938094adaa783d09e1ebfe8` (P4.1.2; P4.1.3 changed only tests/tooling/docs).
+- **Environment recorded in results:** Linux 6.8.0-155-generic x86_64 (glibc 2.39), `AMD Ryzen 5 PRO 5675U with Radeon Graphics`, 12 online CPUs in affinity, `rustc 1.91.1 (ed61e7d7e 2025-11-07)`, release binary `target/release/aegis` SHA-256 `607e9159ae399db978f99e697652ddb599ad7d0b03d41ad7ab6c6ae3178e052b`, git HEAD at regeneration `cd4ed3381e8768806636a0430d0ad51c0665d411` (production code unchanged from P4.1.2 `80a922f`; P4.1.3/4.1.4 changes are tests/tooling/docs only). Raw results were regenerated with the committed script version during P4.1.4 so every measurement object contains both `wall_s` (perf_counter) and `time_utility_wall_s` plus `/usr/bin/time` user/sys/maxrss.
 - **Reproduce:** `cargo build --release --locked && python3 scripts/benchmark_phase4.py --output docs/phase4/benchmark-results.json` (requires `/usr/bin/time`; datasets/stores are temporary and not committed).
 - Measurements are single-run local observations; wall times use Python `perf_counter` around the single child process plus raw `/usr/bin/time` output in JSON, RSS is max resident KB reported by `/usr/bin/time`.
 
-### Measured results (current commit, single run)
+### Measured results (current committed script/raw results, single run)
 
 | Workload | Input bytes | Records / empty | Ingest s / KB | Replay+manifest s / KB | Reconstruct s / KB | Verify-replay s / KB |
 |---|---:|---:|---:|---:|---:|---:|
-| empty | 0 | 0 / 0 | 0.01 / 7040 | 0.01 / 6912 | 0.00 / 6656 | 0.00 / 6784 |
-| one_record | 8 | 1 / 0 | 0.01 / 6912 | 0.01 / 6784 | 0.00 / 6912 | 0.00 / 6912 |
-| 1000_records | 15,890 | 1000 / 0 | 0.03 / 7168 | 0.01 / 6784 | 0.01 / 7040 | 0.01 / 6784 |
-| 100000_records | 1,788,890 | 100000 / 0 | 2.78 / 8960 | 0.66 / 8704 | 0.62 / 8576 | 0.81 / 8704 |
-| max_record_1MiB | 1,048,001 | 1 / 0 | 0.02 / 11904 | 0.02 / 12928 | 0.01 / 12844 | 0.02 / 12676 |
-| crlf_heavy_1000 | 7,922 | 666 / 334 | 0.03 / 7296 | 0.01 / 6656 | 0.01 / 6912 | 0.00 / 6784 |
-| legacy_1000 | 15,890 | 1000 / 0 | 0.04 / 7424 | migrate 0.00 / 6784; replay 0.01 / 7040 | 0.01 / 6912 | 0.01 / 7040 |
+| empty | 0 | 0 / 0 | 0.0174 / 6784 | 0.0152 / 6912 | 0.0100 / 6528 | 0.0050 / 6912 |
+| one_record | 8 | 1 / 0 | 0.0147 / 7168 | 0.0126 / 6784 | 0.0087 / 6784 | 0.0053 / 6656 |
+| 1000_records | 15,890 | 1000 / 0 | 0.0423 / 7296 | 0.0173 / 7168 | 0.0132 / 7040 | 0.0109 / 6912 |
+| 100000_records | 1,788,890 | 100000 / 0 | 2.6654 / 8960 | 0.6261 / 8704 | 0.5888 / 8832 | 0.7714 / 8576 |
+| max_record_1MiB | 1,048,001 | 1 / 0 | 0.0285 / 12160 | 0.0238 / 12768 | 0.0194 / 12672 | 0.0211 / 12928 |
+| crlf_heavy_1000 | 7,922 | 666 / 334 | 0.0374 / 7424 | 0.0164 / 6912 | 0.0128 / 7040 | 0.0092 / 6912 |
+| legacy_1000 | 15,890 | 1000 / 0 | 0.0433 / 7552 | migrate 0.00 / 6784; replay 0.0199 / 6912 | 0.0141 / 6912 | 0.0108 / 6912 |
 
 Manifest hashes/IDs and source/output hashes for each workload, plus all raw fields (`wall_s`, `/usr/bin/time` wall/user/sys/maxrss), are recorded in `docs/phase4/benchmark-results.json`. Example deterministic values: empty manifest `blake3:96817620763d8c354855cbe62b43758e2a0c1da0c303ba002cbe44f455957b83` / `rep_4209333ec0bc82b014f0a865cf179a68`; legacy manifest `blake3:702a263f144c0e596037e071f66390a3730427e81aaa68c041b77d1afe3fe6ee` / `rep_a0b8e8130de2e55ecb56cdc3279bc06c` with `legacy_migrated_internal_only` and null source fields.
 

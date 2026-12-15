@@ -1,6 +1,6 @@
 # Phase 4 — Deterministic Replay & Evidence Reconstruction (Phase 4.1 Refined Design)
 
-**Status:** **Implemented** (P4-0 through P4-8, plus Phase 4.1 audit remediation P4.1.1–P4.1.3; re-audit recorded in `docs/audits/phase4-1-independent-reaudit.md`). ADR-0021 is **Accepted**. Implementation summary, hardening, actual benchmark measurements, audit remediation reports and validation status are recorded in [p4-8-report.md](p4-8-report.md) and [p4-1-1-report.md](p4-1-1-report.md)..[p4-1-3-report.md](p4-1-3-report.md). Historical design sections below are preserved; they describe the approved contract rather than the earlier pre-implementation baseline.
+**Status:** **Implemented** (P4-0 through P4-8, plus Phase 4.1 audit remediation P4.1.1–P4.1.4; independent re-audit recorded in [phase4-1-independent-reaudit.md](../audits/phase4-1-independent-reaudit.md)). ADR-0021 is **Accepted**. Implementation summary, hardening, actual benchmark measurements, audit remediation reports and validation status are recorded in [p4-8-report.md](p4-8-report.md), [p4-1-1-report.md](p4-1-1-report.md), [p4-1-2-report.md](p4-1-2-report.md), [p4-1-3-report.md](p4-1-3-report.md) and [p4-1-4-report.md](p4-1-4-report.md). Historical design sections below are preserved; they describe the approved contract rather than the earlier pre-implementation baseline.
 
 **Date:** 2026-12-15
 

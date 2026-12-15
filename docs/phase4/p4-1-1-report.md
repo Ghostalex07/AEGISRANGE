@@ -14,7 +14,7 @@
 - `tests/phase4_1_integrity.rs` (4 integration tests):
   - Inserts each of the five orphan types with `PRAGMA foreign_keys=OFF` and verifies `store verify`, reconstruct, replay and verify-replay reject consistently with exit 14, no output bytes/targets/manifests, and no repair.
   - Tampers `dataset_path`, `config_fingerprint`, each stored max limit, `ingestion_id` (with repointed child rows), `initial_source_size`, and source identity size; verifies all Phase 4 operations reject with exit 14 `EVIDENCE_METADATA_INCONSISTENT` without output. `store verify` independently rejects the same stores (metadata-inconsistent 14 or checkpoint-invalid 15 for the config fingerprint mismatch, matching existing Phase 3 behavior).
-  - Exercises CLI commands for orphan and metadata tampering, checking no targets/temp files remain.
+  - Exercises CLI commands for orphan and metadata tampering, checking no output bytes and final targets absent (temporary-file cleanup is covered by the CLI/publication suites).
   - Verifies legitimate migrated legacy complete evidence remains usable as `legacy_migrated_internal_only` with null source fields.
 
 ## Validation

@@ -1,6 +1,6 @@
 # Phase 4 — Security Review and Threat Model (Phase 4.1 Refinement)
 
-**Status:** implemented review closure (P4-0..P4-8) and Phase 4.1 audit remediation (P4.1.1–P4.1.3); see [p4-8-report.md](p4-8-report.md) and [p4-1-1-report.md](p4-1-1-report.md)/[p4-1-2-report.md](p4-1-2-report.md)/[p4-1-3-report.md](p4-1-3-report.md). The threat model and accepted limitations below are preserved; no external independent audit beyond the recorded repository audit/re-audit is claimed.
+**Status:** implemented review closure (P4-0..P4-8) and Phase 4.1 audit remediation (P4.1.1–P4.1.4); see [p4-8-report.md](p4-8-report.md), [p4-1-1-report.md](p4-1-1-report.md)/[p4-1-2-report.md](p4-1-2-report.md)/[p4-1-3-report.md](p4-1-3-report.md)/[p4-1-4-report.md](p4-1-4-report.md) and [the Phase 4.1 re-audit](../audits/phase4-1-independent-reaudit.md). The threat model and accepted limitations below are preserved; no external third-party audit is claimed.
 
 ## 1. Trust boundaries and verification levels
 

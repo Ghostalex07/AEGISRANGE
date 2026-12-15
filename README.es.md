@@ -9,7 +9,7 @@
 
 > Laboratorio local-first de integridad de telemetría e ingeniería de detección: conserva los bytes exactos de la evidencia, verifica lo que el pipeline observó realmente y localiza la primera etapa donde se rompe la observabilidad o la detección.
 
-**Estado:** Fases 0–3.2.1 implementadas. **170 tests en verde en local.** La Fase 4 no ha comenzado.
+**Estado:** Fases 0–3.2.1 implementadas. **170 tests en verde en local.** La Fase 4 está **solo en diseño/propuesta** (no implementada): ver [docs/phase4/report.md](docs/phase4/report.md) y [ADR-0021](docs/decisions/0021-reconstruction-and-deterministic-replay.md).
 
 ---
 

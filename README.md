@@ -9,7 +9,7 @@
 
 > Local-first telemetry integrity and detection engineering lab — preserve exact evidence bytes, verify what the pipeline actually observed, and locate the first stage where observability or detection breaks.
 
-**Status:** Phases 0–3.2.1 implemented. **170 tests passing locally.** Phase 4 has not started.
+**Status:** Phases 0–3.2.1 implemented. **170 tests passing locally.** Phase 4 is **design only/proposed** (not implemented): see [docs/phase4/report.md](docs/phase4/report.md) and [ADR-0021](docs/decisions/0021-reconstruction-and-deterministic-replay.md).
 
 ---
 

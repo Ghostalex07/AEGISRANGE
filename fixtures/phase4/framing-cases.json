@@ -1,0 +1,58 @@
+{
+  "fixture_contract": "aegis.phase4.framing-fixtures.v1",
+  "description": "Shared P4-0 framing/reconstruction reference cases. Input/output bytes are hex-encoded to avoid line-ending normalization. Hash vectors are intentionally omitted and are pinned from the P4-4 implementation.",
+  "cases": [
+    {
+      "id": "P4-FIX-MIXED-LF-CRLF-NONE",
+      "description": "Mixed CRLF record, empty LF line, LF record, final record without terminator",
+      "input_hex": "7b2261223a317d0d0a0a7b20226222203a2032207d0a7b2263223a337d",
+      "output_hex": "7b2261223a317d0d0a0a7b20226222203a2032207d0a7b2263223a337d",
+      "byte_count": 29,
+      "record_count": 3,
+      "empty_line_count": 1,
+      "frames": [
+        {"kind": "record", "record_index": 0, "line_number": 1, "payload_start": 0, "payload_hex": "7b2261223a317d", "terminator": "CRLF", "next_offset": 9},
+        {"kind": "empty_line", "line_number": 2, "payload_start": 9, "terminator": "LF", "next_offset": 10},
+        {"kind": "record", "record_index": 1, "line_number": 3, "payload_start": 10, "payload_hex": "7b20226222203a2032207d", "terminator": "LF", "next_offset": 22},
+        {"kind": "record", "record_index": 2, "line_number": 4, "payload_start": 22, "payload_hex": "7b2263223a337d", "terminator": "NONE", "next_offset": 29}
+      ]
+    },
+    {
+      "id": "P4-FIX-EMPTY-FILE",
+      "description": "Empty file: valid complete evidence with zero records/empty lines",
+      "input_hex": "",
+      "output_hex": "",
+      "byte_count": 0,
+      "record_count": 0,
+      "empty_line_count": 0,
+      "frames": []
+    },
+    {
+      "id": "P4-FIX-EMPTY-LINES-ONLY",
+      "description": "Only consecutive LF/CRLF empty lines and a trailing empty line",
+      "input_hex": "0a0d0a0a",
+      "output_hex": "0a0d0a0a",
+      "byte_count": 4,
+      "record_count": 0,
+      "empty_line_count": 3,
+      "frames": [
+        {"kind": "empty_line", "line_number": 1, "payload_start": 0, "terminator": "LF", "next_offset": 1},
+        {"kind": "empty_line", "line_number": 2, "payload_start": 1, "terminator": "CRLF", "next_offset": 3},
+        {"kind": "empty_line", "line_number": 3, "payload_start": 3, "terminator": "LF", "next_offset": 4}
+      ]
+    },
+    {
+      "id": "P4-FIX-UNICODE-SPACES-REPEATED",
+      "description": "Non-canonical JSON spacing, repeated payload and UTF-8 multi-byte record; no normalization",
+      "input_hex": "7b20226122203a2031207d0a7b2261223a317d0a7b2274223a22c3a1c3a9e6bca2227d","output_hex": "7b20226122203a2031207d0a7b2261223a317d0a7b2274223a22c3a1c3a9e6bca2227d",
+      "byte_count": 35,
+      "record_count": 3,
+      "empty_line_count": 0,
+      "frames": [
+        {"kind": "record", "record_index": 0, "line_number": 1, "payload_start": 0, "payload_hex": "7b20226122203a2031207d", "terminator": "LF", "next_offset": 12},
+        {"kind": "record", "record_index": 1, "line_number": 2, "payload_start": 12, "payload_hex": "7b2261223a317d", "terminator": "LF", "next_offset": 20},
+        {"kind": "record", "record_index": 2, "line_number": 3, "payload_start": 20, "payload_hex": "7b2274223a22c3a1c3a9e6bca2227d", "terminator": "NONE", "next_offset": 35}
+      ]
+    }
+  ]
+}

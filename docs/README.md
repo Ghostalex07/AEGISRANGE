@@ -101,6 +101,7 @@ All ADRs live in [docs/decisions/](decisions/):
 - [Phase 0 report](PHASE0-REPORT.md)
 - [Phase 1 technical audit](audits/PHASE1-TECHNICAL-AUDIT.md)
 - [Phase 3 independent audit + Phase 3.1/3.2 resolution sections](audits/PHASE3-INDEPENDENT-AUDIT.md) — original findings preserved
+- [Phase 3.2 independent audit + Phase 3.2.1 remediation section](audits/PHASE32-INDEPENDENT-AUDIT.md) — original findings and evidence preserved
 
 ## Testing
 

@@ -79,7 +79,7 @@ AEGISRANGE trata la telemetría como un pipeline y produce evidencia verificable
 | Apertura segura de datasets | Raíz explícita confiable, validación de ruta relativa, `openat2` con `RESOLVE_BENEATH|NO_SYMLINKS|NO_MAGICLINKS` más fallback `openat` + `O_NOFOLLOW`, `fstat` de fichero regular, raíz de directorio no bloqueante |
 | Evidencia duradera | SQLite (`rusqlite` bundled, síncrono, WAL, `synchronous=FULL`), esquema `aegis.store/v1`, evidencia + checkpoint en transacciones |
 | Hashing versionado | BLAKE3-256 con dominios separados (`aegis.raw.payload.v1`, `aegis.raw.evidence.v1`, `aegis.raw.prefix.v1`, `aegis.config.v1`, `aegis.ingestion.v1`, `aegis.raw.source.v1`) |
-| Identidad de fuente (Fase 3.2) | `full_source_hash` (`aegis.source.v1`) establecido antes de ingerir, verificado antes de cada reanudación y al completar; comprobaciones de metadatos para detectar mutaciones concurrentes temprano; reglas de migración legacy v1 |
+| Identidad de fuente (Fases 3.2 / 3.2.1) | `full_source_hash` (`aegis.source.v1`) establecido antes de ingerir, verificado antes de cada reanudación y al completar (incluidos estados `in_progress`/`failed` que cubren EOF en `verify`); comprobaciones de metadatos para detectar mutaciones concurrentes temprano; detección de huérfanos en las cinco tablas hijas; `store migrate` explícito para almacenes legacy (`STORE_MIGRATION_REQUIRED`, salida 21) |
 | Verificación de integridad | `store verify` detecta corrupción de payload/evidencia/hashes, manipulación de metadatos, estados/checkpoints imposibles, filas huérfanas, manipulación de identidad de fuente y versiones incompatibles — sin auto-reparación |
 | Identidad determinista | Ruta lógica canónica del dataset + fingerprint de configuración semántica → `ing_` + 128 bits hex; sin timestamps en la identidad |
 | Privacidad local | Sin red, nube ni ejecución de contenido; no requiere privilegios elevados para procesar; `#![forbid(unsafe_code)]` en este crate |
@@ -205,8 +205,13 @@ cargo run --locked -- store init /tmp/aegis.db
 cargo run --locked -- ingest --root fixtures/ingest --store /tmp/aegis.db --format json sample.jsonl
 cargo run --locked -- store verify /tmp/aegis.db --format json
 cargo run --locked -- store inspect /tmp/aegis.db --format json
+
 # Los almacenes legacy requieren migración explícita; verify/inspect nunca migran solos:
+cargo run --locked -- store verify /tmp/legacy-aegis.db --format json
+# salida 21: {"status":"migration_required",...,"issues":[{"code":"STORE_MIGRATION_REQUIRED",...}]}
 cargo run --locked -- store migrate /tmp/legacy-aegis.db
+# OK store migrated aegis.store/v1
+cargo run --locked -- store verify /tmp/legacy-aegis.db --format json
 ```
 
 ### Códigos de salida
@@ -244,7 +249,27 @@ aegis store verify ./lab.db --format json
 aegis store inspect ./lab.db --format json
 ```
 
-Una ingestión parcial queda `in_progress` solo si la fuente no cambió y es verificable. Repetir el mismo comando con la misma ruta y límites reanuda tras validar evidencia y `full_source_hash`; cambios de prefijo/sufijo/tamaño/configuración devuelven error no-cero y nunca completan silenciosamente. Tras cachear dependencias puede usarse `--offline`.
+Una ingestión parcial queda `in_progress` solo si la fuente no cambió y es verificable. Repetir el mismo comando con la misma ruta y límites reanuda tras validar evidencia y `full_source_hash`; cambios de prefijo/sufijo/tamaño/configuración devuelven error no-cero y nunca completan silenciosamente.
+
+### Migración explícita de almacenes legacy
+
+Un almacén legacy es el creado antes de las tablas de identidad de fuente (`source_identities`, `legacy_source_ingestions`). `store verify`, `store inspect` y `store init` nunca migran implícitamente: devuelven `migration_required` / `STORE_MIGRATION_REQUIRED` con **código de salida 21** y no escriben nada, incluso en ficheros de solo lectura. La migración es explícita, aditiva, transaccional e idempotente; las ingestas legacy `in_progress` siguen sin ser reanudables y la evidencia existente se conserva:
+
+```console
+# verify/inspect sobre almacén legacy indican migración requerida (sin escrituras)
+aegis store verify ./legacy.db --format json
+# salida 21; estado JSON "migration_required", issue STORE_MIGRATION_REQUIRED
+
+# Migración explícita (requiere escritura; solo lectura falla con error de escritura 20)
+aegis store migrate ./legacy.db
+# OK store migrated aegis.store/v1
+
+# Verificación e inspección normales tras migrar
+aegis store verify ./legacy.db --format json
+aegis store inspect ./legacy.db --format json
+```
+
+Tras cachear dependencias puede usarse `--offline`.
 
 ## Tests
 
@@ -255,7 +280,7 @@ cargo test --locked
 cargo build --release --locked
 ```
 
-Grupos: unitarios lib (43), CLI ingest (11), CLI store (9), CLI validate (20), hashing API (8), ingest API (22), store API (20), validation API (32). Los tests crean bases/datasets temporales fuera del repositorio.
+Grupos (170 en total): unitarios lib (44), CLI ingest (11), CLI store (10), CLI validate (20), hashing API (8), ingest API (22), store API (23), validation API (32). Los tests crean bases/datasets temporales fuera del repositorio.
 
 ## Índice de documentación
 
@@ -267,12 +292,12 @@ Grupos: unitarios lib (43), CLI ingest (11), CLI store (9), CLI validate (20), h
 - **Hardening Fase 3.2.1:** [informe](docs/phase3-2-1/report.md), [verificación](docs/phase3-2-1/verification-hardening.md), [contrato de migración](docs/phase3-2-1/migration-contract.md), [seguridad](docs/phase3-2-1/security-review.md), [matriz de tests](docs/phase3-2-1/test-matrix.md)
 - **Ingesta:** [Phase 2 design](docs/phase2/ingestion-design.md), [Phase 2.1](docs/phase2-1/report.md)
 - **Persistencia e integridad:** [integrity contract](docs/phase3/integrity-contract.md), [persistence schema](docs/phase3/persistence-schema.md), [checkpoint and resume](docs/phase3/checkpoint-and-resume.md), [Phase 3 report](docs/phase3/report.md), [Phase 3.1 report](docs/phase3-1/report.md)
-- **Seguridad:** [Fase 3](docs/phase3/security-review.md), [Fase 3.2](docs/phase3-2/security-review.md), [Fase 2](docs/phase2/security-review.md)
-- **Auditorías:** [Fase 1](docs/audits/PHASE1-TECHNICAL-AUDIT.md), [Fase 3 y resoluciones](docs/audits/PHASE3-INDEPENDENT-AUDIT.md)
-- **Tests:** [Fase 3.2 test matrix](docs/phase3-2/test-matrix.md), [Fase 3](docs/phase3/test-matrix.md), [Fase 2.1](docs/phase2-1/test-matrix.md), [testing strategy](docs/architecture/testing-strategy.md)
+- **Seguridad:** [Fase 3](docs/phase3/security-review.md), [Fase 3.1](docs/phase3-1/report.md), [Fase 3.2](docs/phase3-2/security-review.md), [Fase 3.2.1](docs/phase3-2-1/security-review.md), [Fase 2](docs/phase2/security-review.md)
+- **Auditorías:** [Fase 1](docs/audits/PHASE1-TECHNICAL-AUDIT.md), [Fase 3 y resoluciones](docs/audits/PHASE3-INDEPENDENT-AUDIT.md), [Fase 3.2 y remediación Fase 3.2.1](docs/audits/PHASE32-INDEPENDENT-AUDIT.md)
+- **Tests:** [Fase 3.2.1 test matrix](docs/phase3-2-1/test-matrix.md), [Fase 3.2 test matrix](docs/phase3-2/test-matrix.md), [Fase 3](docs/phase3/test-matrix.md), [Fase 2.1](docs/phase2-1/test-matrix.md), [testing strategy](docs/architecture/testing-strategy.md)
 - **Roadmap/riesgos:** [roadmap](docs/architecture/roadmap.md), [risks](docs/architecture/risks.md)
 
-La documentación histórica de Fases 0–3.1 está mayoritariamente en español y se conserva para trazabilidad; la documentación nueva está en inglés. El [informe Fase 3.2](docs/phase3-2/report.md) resume el estado actual.
+La documentación histórica de Fases 0–3.1 está mayoritariamente en español y se conserva para trazabilidad; la documentación nueva está en inglés. El [informe Fase 3.2.1](docs/phase3-2-1/report.md) resume el estado actual en inglés; el [informe Fase 3.2](docs/phase3-2/report.md) es histórico de la Fase 3.2.
 
 ## Roadmap
 
@@ -281,7 +306,7 @@ La documentación histórica de Fases 0–3.1 está mayoritariamente en español
 | 0 | Investigación, originalidad, arquitectura, ADRs | Hecha |
 | 1 / 1.1 | Modelo evento/experimento, CLI de validación, hardening | Hecha |
 | 2 / 2.1 | Ingesta JSONL segura y hardening | Hecha |
-| 3 / 3.1 / 3.2 | Evidencia persistente, hashing, checkpoints, hardening, identidad de fuente | Hecha |
+| 3 / 3.1 / 3.2 / 3.2.1 | Evidencia persistente, hashing, checkpoints, hardening, identidad de fuente, migración explícita | Hecha |
 | 4 | Replay determinista sobre evidencia persistida | No iniciada |
 | 5 | Inyección controlada de fallos | No iniciada |
 | 6 | Diagnóstico basado en reglas y evidencia | No iniciada |

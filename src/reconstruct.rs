@@ -208,7 +208,7 @@ struct StoredEmptyRow {
     next_offset: i64,
 }
 
-fn db_query_error(context: &str, error: rusqlite::Error) -> Phase4Error {
+pub(crate) fn db_query_error(context: &str, error: rusqlite::Error) -> Phase4Error {
     Phase4Error::EvidenceCorrupt {
         message: format!("{context}: {error}"),
     }
@@ -805,11 +805,14 @@ fn write_failure(source: std::io::Error) -> Phase4Error {
     Phase4Error::Write { source }
 }
 
-pub(crate) fn reconstruct_connection<W: Write>(
+pub(crate) fn verify_evidence_connection<F>(
     conn: &Connection,
     ingestion_id: &str,
-    writer: &mut W,
-) -> Result<ReconstructReport, Phase4Error> {
+    mut on_frame: F,
+) -> Result<(EvidenceSummary, String), Phase4Error>
+where
+    F: FnMut(&EvidenceFrame) -> Result<(), Phase4Error>,
+{
     let mut prefix_hasher = PrefixHasher::new();
     let mut source_hasher = SourceHasher::new();
     let mut last_record_hash: Option<String> = None;
@@ -848,7 +851,7 @@ pub(crate) fn reconstruct_connection<W: Write>(
                 source_hasher.update(terminator_bytes);
             }
         }
-        Ok(())
+        on_frame(frame)
     })?;
 
     if prefix_hasher.finalize() != summary.checkpoint_prefix_hash {
@@ -876,7 +879,16 @@ pub(crate) fn reconstruct_connection<W: Write>(
             });
         }
     }
+    Ok((summary, reconstructed_hash))
+}
 
+pub(crate) fn emit_verified_connection<W: Write>(
+    conn: &Connection,
+    ingestion_id: &str,
+    writer: &mut W,
+    summary: &EvidenceSummary,
+    expected_input_hash: &str,
+) -> Result<String, Phase4Error> {
     let mut emitted_hasher = SourceHasher::new();
     let mut emitted_bytes = 0u64;
     scan_evidence_connection(conn, ingestion_id, |frame| {
@@ -897,11 +909,23 @@ pub(crate) fn reconstruct_connection<W: Write>(
     })?;
     writer.flush().map_err(write_failure)?;
 
-    if emitted_bytes != summary.total_bytes || emitted_hasher.finalize() != reconstructed_hash {
+    let emitted_hash = emitted_hasher.finalize();
+    if emitted_bytes != summary.total_bytes || emitted_hash != expected_input_hash {
         return Err(Phase4Error::EvidenceCorrupt {
             message: "emitted stream does not match verified evidence".to_owned(),
         });
     }
+    Ok(emitted_hash)
+}
+
+pub(crate) fn reconstruct_connection<W: Write>(
+    conn: &Connection,
+    ingestion_id: &str,
+    writer: &mut W,
+) -> Result<ReconstructReport, Phase4Error> {
+    let (summary, reconstructed_hash) = verify_evidence_connection(conn, ingestion_id, |_| Ok(()))?;
+    let output_stream_hash =
+        emit_verified_connection(conn, ingestion_id, writer, &summary, &reconstructed_hash)?;
 
     Ok(ReconstructReport {
         ingestion_id: summary.ingestion_id,
@@ -909,7 +933,7 @@ pub(crate) fn reconstruct_connection<W: Write>(
         verification_level: summary.verification_level,
         source_contract: summary.source_contract,
         full_source_hash: summary.full_source_hash,
-        output_stream_hash: reconstructed_hash,
+        output_stream_hash,
         byte_count: summary.total_bytes,
         record_count: summary.record_count,
         empty_line_count: summary.empty_line_count,

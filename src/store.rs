@@ -1059,6 +1059,23 @@ fn read_schema_header(conn: &Connection) -> Result<SchemaMeta, StoreError> {
     Ok(meta)
 }
 
+#[allow(dead_code)]
+pub(crate) fn open_read_only_connection(path: &Path) -> Result<Connection, StoreError> {
+    if !path.exists() {
+        return Err(StoreError::NotInitialized {
+            message: format!("store does not exist: {}", path.display()),
+        });
+    }
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|error| StoreError::io(format!("cannot open store read-only: {error}")))?;
+    conn.busy_timeout(Duration::from_secs(5))
+        .map_err(|error| StoreError::io(format!("cannot set busy timeout: {error}")))?;
+    conn.execute_batch("PRAGMA foreign_keys = ON;")
+        .map_err(|error| StoreError::io(format!("cannot configure read-only store: {error}")))?;
+    load_meta(&conn)?;
+    Ok(conn)
+}
+
 fn load_meta(conn: &Connection) -> Result<SchemaMeta, StoreError> {
     let meta = read_schema_header(conn)?;
     validate_schema_structure(conn, false)?;

@@ -1,6 +1,9 @@
 #![allow(dead_code)]
 
-use crate::hashing::{HASH_CONTRACT, SOURCE_CONTRACT, STORE_SCHEMA_VERSION};
+use crate::hashing::{
+    HASH_CONTRACT, PrefixHasher, SOURCE_CONTRACT, STORE_SCHEMA_VERSION, SourceHasher, payload_hash,
+    record_hash,
+};
 use crate::jsonl::Terminator;
 use crate::store::{StoreError, open_read_only_connection};
 use crate::validation::{
@@ -9,6 +12,7 @@ use crate::validation::{
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
+use std::io::Write;
 use std::path::Path;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -33,6 +37,11 @@ pub enum Phase4Error {
     Store(#[from] StoreError),
     #[error("{message}")]
     Io { message: String },
+    #[error("output write error: {source}")]
+    Write {
+        #[source]
+        source: std::io::Error,
+    },
     #[error("{message}")]
     OutputConflict { message: String },
     #[error("ingestion not found: {ingestion_id}")]
@@ -57,7 +66,7 @@ impl Phase4Error {
     pub fn code(&self) -> &'static str {
         match self {
             Self::Store(error) => error.code(),
-            Self::Io { .. } => "OUTPUT_IO_ERROR",
+            Self::Io { .. } | Self::Write { .. } => "OUTPUT_IO_ERROR",
             Self::OutputConflict { .. } => "OUTPUT_CONFLICT",
             Self::IngestionNotFound { .. } => "INGESTION_NOT_FOUND",
             Self::IngestionNotComplete { .. } => "INGESTION_NOT_COMPLETE",
@@ -70,10 +79,17 @@ impl Phase4Error {
         }
     }
 
+    pub fn write_error_kind(&self) -> Option<std::io::ErrorKind> {
+        match self {
+            Self::Write { source } => Some(source.kind()),
+            _ => None,
+        }
+    }
+
     pub fn exit_code(&self) -> u8 {
         match self {
             Self::Store(error) => error.exit_code(),
-            Self::Io { .. } | Self::OutputConflict { .. } => EXIT_IO,
+            Self::Io { .. } | Self::Write { .. } | Self::OutputConflict { .. } => EXIT_IO,
             Self::IngestionNotFound { .. } => EXIT_INGESTION_NOT_FOUND,
             Self::IngestionNotComplete { .. } => EXIT_INGESTION_NOT_COMPLETE,
             Self::EvidenceCorrupt { .. } => crate::validation::EXIT_STORE_CORRUPT,
@@ -762,6 +778,146 @@ where
         .unchecked_transaction()
         .map_err(|error| db_query_error("cannot start read snapshot", error))?;
     scan_evidence_connection(&tx, ingestion_id, on_frame)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ReconstructReport {
+    pub ingestion_id: String,
+    pub ingestion_state: String,
+    pub verification_level: VerificationLevel,
+    pub source_contract: Option<String>,
+    pub full_source_hash: Option<String>,
+    pub output_stream_hash: String,
+    pub byte_count: u64,
+    pub record_count: u64,
+    pub empty_line_count: u64,
+}
+
+fn write_failure(source: std::io::Error) -> Phase4Error {
+    Phase4Error::Write { source }
+}
+
+pub(crate) fn reconstruct_connection<W: Write>(
+    conn: &Connection,
+    ingestion_id: &str,
+    writer: &mut W,
+) -> Result<ReconstructReport, Phase4Error> {
+    let mut prefix_hasher = PrefixHasher::new();
+    let mut source_hasher = SourceHasher::new();
+    let mut last_record_hash: Option<String> = None;
+
+    let summary = scan_evidence_connection(conn, ingestion_id, |frame| {
+        match frame.kind {
+            EvidenceFrameKind::Record => {
+                let computed_payload_hash = payload_hash(&frame.payload);
+                if frame.stored_payload_hash.as_deref() != Some(computed_payload_hash.as_str()) {
+                    return Err(Phase4Error::EvidenceCorrupt {
+                        message: format!(
+                            "record {} payload hash mismatch",
+                            frame.record_index.unwrap_or(0)
+                        ),
+                    });
+                }
+                let computed_record_hash = record_hash(&frame.payload, frame.terminator);
+                if frame.stored_record_hash.as_deref() != Some(computed_record_hash.as_str()) {
+                    return Err(Phase4Error::EvidenceCorrupt {
+                        message: format!(
+                            "record {} evidence hash mismatch",
+                            frame.record_index.unwrap_or(0)
+                        ),
+                    });
+                }
+                let terminator_bytes = frame.terminator.as_bytes();
+                prefix_hasher.update(&frame.payload);
+                prefix_hasher.update(terminator_bytes);
+                source_hasher.update(&frame.payload);
+                source_hasher.update(terminator_bytes);
+                last_record_hash = Some(computed_record_hash);
+            }
+            EvidenceFrameKind::EmptyLine => {
+                let terminator_bytes = frame.terminator.as_bytes();
+                prefix_hasher.update(terminator_bytes);
+                source_hasher.update(terminator_bytes);
+            }
+        }
+        Ok(())
+    })?;
+
+    if prefix_hasher.finalize() != summary.checkpoint_prefix_hash {
+        return Err(Phase4Error::CheckpointInvalid {
+            message: "reconstructed evidence prefix hash does not match checkpoint".to_owned(),
+        });
+    }
+    if last_record_hash != summary.checkpoint_last_record_hash {
+        return Err(Phase4Error::CheckpointInvalid {
+            message: "reconstructed last record hash does not match checkpoint".to_owned(),
+        });
+    }
+    let reconstructed_hash = source_hasher.finalize();
+    if summary.verification_level == VerificationLevel::ModernSourceVerified {
+        let Some(expected) = summary.full_source_hash.as_deref() else {
+            return Err(Phase4Error::EvidenceMetadata {
+                message: "modern verified evidence is missing full_source_hash".to_owned(),
+            });
+        };
+        if reconstructed_hash != expected {
+            return Err(Phase4Error::EvidenceCorrupt {
+                message: format!(
+                    "reconstructed source hash {reconstructed_hash} does not match stored source identity {expected}"
+                ),
+            });
+        }
+    }
+
+    let mut emitted_hasher = SourceHasher::new();
+    let mut emitted_bytes = 0u64;
+    scan_evidence_connection(conn, ingestion_id, |frame| {
+        if frame.kind == EvidenceFrameKind::Record {
+            writer.write_all(&frame.payload).map_err(write_failure)?;
+        }
+        let terminator_bytes = frame.terminator.as_bytes();
+        writer.write_all(terminator_bytes).map_err(write_failure)?;
+        emitted_hasher.update(&frame.payload);
+        emitted_hasher.update(terminator_bytes);
+        emitted_bytes = emitted_bytes
+            .checked_add(frame.payload.len() as u64)
+            .and_then(|value| value.checked_add(terminator_bytes.len() as u64))
+            .ok_or_else(|| Phase4Error::EvidenceCorrupt {
+                message: "emitted byte count overflow".to_owned(),
+            })?;
+        Ok(())
+    })?;
+    writer.flush().map_err(write_failure)?;
+
+    if emitted_bytes != summary.total_bytes || emitted_hasher.finalize() != reconstructed_hash {
+        return Err(Phase4Error::EvidenceCorrupt {
+            message: "emitted stream does not match verified evidence".to_owned(),
+        });
+    }
+
+    Ok(ReconstructReport {
+        ingestion_id: summary.ingestion_id,
+        ingestion_state: summary.ingestion_state.to_owned(),
+        verification_level: summary.verification_level,
+        source_contract: summary.source_contract,
+        full_source_hash: summary.full_source_hash,
+        output_stream_hash: reconstructed_hash,
+        byte_count: summary.total_bytes,
+        record_count: summary.record_count,
+        empty_line_count: summary.empty_line_count,
+    })
+}
+
+pub fn reconstruct_to_writer<W: Write>(
+    store_path: &Path,
+    ingestion_id: &str,
+    writer: &mut W,
+) -> Result<ReconstructReport, Phase4Error> {
+    let conn = open_read_only_connection(store_path)?;
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|error| db_query_error("cannot start read snapshot", error))?;
+    reconstruct_connection(&tx, ingestion_id, writer)
 }
 
 #[cfg(test)]

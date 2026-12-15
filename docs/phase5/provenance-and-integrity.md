@@ -1,6 +1,6 @@
 # Phase 5 — Provenance, Integrity and Independent Verification
 
-**Status:** Phase 5.0.1 design decisions closed; **Phase 5.1 implemented definition canonicalization, definition hash and experiment ID** (see [phase5-1-report.md](phase5-1-report.md)); run-manifest/derived-stream/verification/provenance execution remains unimplemented (Phases 5.2–5.6). Definition hash/ID golden vectors are pinned in `tests/experiment_contract.rs`; later P5.2/P5.4 vectors will be generated/pinned in their tests.
+**Status:** Phase 5.0.1 design decisions closed; Phase 5.1 implemented definition canonicalization, definition hash and experiment ID ([phase5-1-report.md](phase5-1-report.md)); **Phase 5.2 implemented internal record provenance primitives and cumulative step stream hashes/summaries** ([phase5-2-report.md](phase5-2-report.md)). Run-manifest publication, independent verification, first-divergence comparison and operation execution remain unimplemented (Phases 5.3–5.6). Definition/selector/stream golden vectors are pinned in `tests/experiment_contract.rs` and `tests/transform_api.rs`; later P5.4 manifest vectors will be generated/pinned in their tests.
 
 ## 1. Five non-conflated layers
 
@@ -114,6 +114,10 @@ ingestion_id / input_evidence_hash / verification_level
 ```
 
 The chain is deterministic and self-contained but **not** cryptographically authenticated against a writer who can rewrite both the store and artifacts coherently. No key management, signatures, MACs, external anchoring, Merkle transparency log or timestamping is added. Per-record detailed effects (field before/after values, pointer, source record index, working index) are recomputed by `compare`/inspection rather than persisted as a potentially unbounded trace; step summaries are bounded and sufficient to bind the complete cumulative streams. If future requirements need durable per-record trace archives, they require a separate artifact contract and resource/retention ADR.
+
+### Phase 5.2 implemented provenance primitives
+
+`src/transform.rs` now carries immutable `RecordLineage` per working record: `source_record_index`, `source_line_number`, `copy_ordinal` (0 for original; duplicate-instance support planned), `original_terminator`, `original_payload_hash`, `original_record_hash`, and `last_application { step_index, transform_id, op }`. `PayloadState` distinguishes untouched `Original` bytes from canonical `Canonical` payloads. The internal spool-backed engine emits per-step `StepSummary` (step index, transform id/op, affected count, before/after cumulative `aegis.experiment.stream.v1` hashes, output byte/record/empty counts) and `StreamStats` (final counts/hash); original hashes remain bound to source records. Engine errors can carry step/transform/working/source context. These primitives support future reconstruction of original→applications→intermediate→final provenance, but **full per-record application history persistence, manifest generation, independent verification and first-divergence attribution are not yet implemented**. Detailed per-record traces remain recomputable/future work.
 
 ### Per-record transformation provenance requirement (approved Phase 5.0.1, implemented in P5.2–P5.5)
 

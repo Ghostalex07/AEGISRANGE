@@ -1,6 +1,6 @@
 # Phase 5 — Execution Architecture
 
-**Status:** Phase 5.0 design; Phase 5.1 implements only `src/experiment_contract.rs` and `aegis experiment validate` (see [phase5-1-report.md](phase5-1-report.md)). Transformation engine, run/manifests, publication, verification and comparison described below remain unimplemented. Normative behavior is in `experiment-contract.md`, `transformation-model.md` and `provenance-and-integrity.md`.
+**Status:** Phase 5.0 design; Phase 5.1 implemented `src/experiment_contract.rs` and `aegis experiment validate`; **Phase 5.2 implemented internal engine/writer infrastructure in `src/transform.rs`** (frame/record model, deterministic selectors, incremental `DerivedWriter` with limits, spool-backed ordered pipeline, test-only internal operation interface, step summaries/provenance primitives; see [phase5-2-report.md](phase5-2-report.md)). No `experiment run` CLI/operation semantics/manifests/publication/verification/comparison are implemented. Normative behavior is in `experiment-contract.md`, `transformation-model.md` and `provenance-and-integrity.md`.
 
 ## 1. Recommended model: stateless experiment artifacts over read-only evidence
 
@@ -30,7 +30,7 @@ Proposed additive modules; no generic plugin framework:
 | Module | Responsibility |
 |---|---|
 | `src/experiment_contract.rs` | `aegis.experiment/v0.2` schema/types, strict bounded parsing, static validation, canonical JSON encoder, `definition_hash`/`experiment_id` |
-| `src/transform.rs` | `aegis.transform.v1` execution: selection, JSON Pointer operations, canonical modified-record writer, record/frame sequencing, limits, per-step traces |
+| `src/transform.rs` | **Phase 5.2 implemented:** input/working frame/record model, deterministic selectors, incremental `DerivedWriter`/limits, spool-backed internal ordered engine, step summaries/provenance primitives, shared canonical JSON use. **Still future (P5.3):** nine operation semantics/JSON Pointer mutation/structural frame-slot operations and experiment run integration |
 | `src/experiment_manifest.rs` | `aegis.experiment.manifest.v1` body/full types, canonical codec, strict bounded parser, manifest hash/run ID, embedded definition verification |
 | `src/experiment.rs` | `experiment validate/run/verify/compare` orchestration, read-only snapshot reuse, recomputation and structured reports |
 | `src/publication.rs` (small reuse) | Existing exclusive temp/no-replace/manifest-last pair primitives adapted with generic error/exit mapping or callbacks; no new publication protocol |
@@ -42,7 +42,7 @@ Reuse strongly preferred over duplication:
 
 - `store::open_read_only_connection` + one read transaction (`BEGIN DEFERRED`/first SELECT) for a consistent historical snapshot; schema/orphan/metadata checks and legacy migration errors stay centralized.
 - `reconstruct::{verify_evidence_connection, emit_verified_connection, ...}` / public `ReplaySource` for ordered frames and semantic revalidation (`interpret_payload`, duplicate-key/depth/UTF-8 checks). Phase 5 code must live in-crate if using `pub(crate)` helpers.
-- `experiment_contract` should reuse existing unique-key JSON parsing boundary (`validation::parse_unique_json`-equivalent) and serde `deny_unknown_fields`; exact JSON Schema can be embedded like existing schemas.
+- `experiment_contract` reuses the Phase 5 strict exact-number JSON parser/canonicalizer; Phase 5.2 exposes `parse_json_value`/`canonicalize_json_value` wrappers for the shared record codec. Phase 5.2's internal engine uses `TempSpool` files in an explicitly supplied operator-trusted spool directory (exclusive create-new, 0600 on Unix, best-effort drop cleanup; plaintext crash residue documented) rather than loading the whole dataset into memory; writer calls remain incremental.
 - `publication::{AtomicNewFile, ...}` create-new temp/no-replace rename/parent-sync/cleanup; extend only where needed for experiment error codes and manifest-last cleanup semantics. No overwrite/force flags.
 - Existing `cli` controlled `Write` output helpers and BrokenPipe/stdout failure policy; new commands report to stdout only after successful verification (except bounded error reports), never mix raw output bytes with status.
 

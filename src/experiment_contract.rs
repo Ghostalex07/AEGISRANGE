@@ -1391,6 +1391,29 @@ fn build_definition(root: &JsonValue) -> Result<ExperimentDefinition, Experiment
     })
 }
 
+/// Parse one strict JSON value using the Phase 5 exact-number representation.
+/// Used by the definition validator and shared with the transformation engine's
+/// canonical record codec; it does not parse JSON via `serde_json::Value` and
+/// therefore never converts integer overflow through `f64`.
+pub fn parse_json_value(bytes: &[u8]) -> Result<JsonValue, ExperimentDefinitionError> {
+    if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        return Err(invalid(
+            CODE_UTF8_INVALID,
+            "UTF-8 BOM is not accepted in JSON input",
+        ));
+    }
+    if std::str::from_utf8(bytes).is_err() {
+        return Err(invalid(CODE_UTF8_INVALID, "JSON input is not valid UTF-8"));
+    }
+    let mut parser = Parser::new(bytes);
+    parser.parse_document()
+}
+
+/// Serialize a validated `JsonValue` using `aegis.canonical-json.v1`.
+pub fn canonicalize_json_value(value: &JsonValue) -> Result<Vec<u8>, ExperimentDefinitionError> {
+    canonical_json_bytes(value)
+}
+
 /// Strictly parse and validate a bounded experiment definition from bytes.
 ///
 /// This parser uses an exact-number JSON representation scoped to Phase 5;

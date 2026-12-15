@@ -19,6 +19,8 @@ const DOMAIN_MANIFEST_HASH: &[u8] = b"aegis.replay.manifest-hash.v1\0";
 const DOMAIN_REPLAY_ID: &[u8] = b"aegis.replay.id.v1\0";
 const DOMAIN_EXPERIMENT_DEFINITION_HASH: &[u8] = b"aegis.experiment.definition-hash.v1\0";
 const DOMAIN_EXPERIMENT_ID: &[u8] = b"aegis.experiment.id.v1\0";
+const DOMAIN_EXPERIMENT_SELECT: &[u8] = b"aegis.experiment.select.v1\0";
+const DOMAIN_EXPERIMENT_STREAM: &[u8] = b"aegis.experiment.stream.v1\0";
 
 fn prefixed_hex(hash: &blake3::Hash) -> String {
     format!("blake3:{}", hash.to_hex())
@@ -187,6 +189,51 @@ pub fn experiment_id(definition_hash_value: &str) -> String {
     let digest = hasher.finalize();
     let hex = digest.to_hex();
     format!("exp_{}", &hex.as_str()[..32])
+}
+
+/// Deterministic ranking key for seeded record selection in the experiment engine.
+pub fn experiment_selector_rank(seed: u64, step_index: u64, working_index: u64) -> [u8; 32] {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(DOMAIN_EXPERIMENT_SELECT);
+    hasher.update(&seed.to_be_bytes());
+    hasher.update(&step_index.to_be_bytes());
+    hasher.update(&working_index.to_be_bytes());
+    *hasher.finalize().as_bytes()
+}
+
+/// Incremental hash for a derived experiment stream using the Phase 5 stream domain.
+#[derive(Clone)]
+pub struct ExperimentStreamHasher {
+    inner: blake3::Hasher,
+}
+
+impl ExperimentStreamHasher {
+    pub fn new() -> Self {
+        let mut inner = blake3::Hasher::new();
+        inner.update(DOMAIN_EXPERIMENT_STREAM);
+        Self { inner }
+    }
+
+    pub fn update(&mut self, bytes: &[u8]) {
+        self.inner.update(bytes);
+    }
+
+    pub fn finalize(&self) -> String {
+        prefixed_hex(&self.inner.finalize())
+    }
+}
+
+impl Default for ExperimentStreamHasher {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Hash a complete derived stream using the Phase 5 stream domain.
+pub fn experiment_stream_hash(bytes: &[u8]) -> String {
+    let mut hasher = ExperimentStreamHasher::new();
+    hasher.update(bytes);
+    hasher.finalize()
 }
 
 pub(crate) fn is_valid_blake3_hash(value: &str) -> bool {

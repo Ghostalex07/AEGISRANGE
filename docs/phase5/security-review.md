@@ -1,6 +1,6 @@
 # Phase 5 — Security Review and Threat Model (Design)
 
-**Status:** Phase 5.0.1 design decisions closed; **Phase 5.1 implements the experiment-definition contract/validator only** (see [phase5-1-report.md](phase5-1-report.md)). Transformation execution, manifests, publication, verification and comparison remain unimplemented. This is a design/implementation threat analysis, not an external audit or claim of security certification. Accepted Phase 3/4 limitations remain.
+**Status:** Phase 5.0.1 design decisions closed; Phase 5.1 implements the experiment-definition contract/validator ([phase5-1-report.md](phase5-1-report.md)); **Phase 5.2 implements internal engine/writer infrastructure only** ([phase5-2-report.md](phase5-2-report.md)). The nine operation semantics, `experiment run` CLI, manifests, publication, verification and comparison remain unimplemented. This is a design/implementation threat analysis, not an external audit or claim of security certification. Accepted Phase 3/4 limitations remain.
 
 ## 1. Assets and trust boundaries
 
@@ -57,6 +57,14 @@
 - Publication failure injection (before publish, manifest publish failure with cleanup success/failure, crash-between-renames simulation, output collision/symlink) verified with no overwrite/false manifest.
 - Verify/compare read-only and deterministic on tampered manifest/output/store; fixed mismatch/error order tested.
 - No `unsafe`, no production dependency, no schema migration; full existing test suite intact.
+
+## 5.1 Phase 5.2 implementation notes
+
+- `DerivedWriter` prechecks record payload length, record count and total byte count (including terminators, excluding payload terminator from `max_output_record_bytes`) with checked arithmetic before writing the offending frame; limits failure writes no bytes for that frame. A write/limit/framing error poisons the writer so subsequent writes/finish fail closed (`TRANSFORM_WRITER_STATE` rather than success).
+- Internal engine preflights final output limits over the spool before writing to the output writer, so engine-level limit failures produce no output bytes; writer errors propagate with `OUTPUT_IO_ERROR`/exit 3 and `write_error_kind` (BrokenPipe) preserved.
+- Internal spool files are exclusive create-new hidden files in an explicitly supplied operator-trusted directory (0600 mode on Unix), removed best-effort on drop; plaintext derived data may remain after crash/interruption and no secure-erase guarantee is claimed. Spool file names are not part of deterministic output/identity.
+- The engine is internal only in Phase 5.2 (not a public CLI/operation surface); module tests use a test-only canonicalization/failure operation that is not exposed as a v1 operation and does not implement any of the nine mutation semantics. Input frames preserve record/empty-line distinction and validate order/line/record index/NONE-final invariants.
+- Output limits are preflighted on cumulative stream stats; `max_output_bytes` includes payload and terminator bytes, `max_output_records` counts record frames only, `max_output_record_bytes` counts payload bytes excluding terminator. Spool I/O errors map to exit 3 `TRANSFORM_SPOOL_IO_ERROR`; transformation/frame/limit errors use additive exit 28 `TRANSFORMATION_FAILED`.
 
 ## 6. Phase 5.1 implementation notes (closed design)
 

@@ -1,6 +1,6 @@
 # Phase 5 — Implementation Plan (Phases 5.1–5.7)
 
-**Status:** Phase 5.0.1 architecture decisions approved and closed (2026-12-15). **Phase 5.1 completed** (experiment definition contract/validation; see [phase5-1-report.md](phase5-1-report.md)); Phase 5.2 is next and transformation execution/later phases remain unimplemented and gated. Each phase has explicit scope, non-goals, acceptance criteria, tests, security requirements, expected files, dependencies and exit criteria.
+**Status:** Phase 5.0.1 architecture decisions approved and closed (2026-12-15). **Phase 5.1 completed** (experiment definition contract/validation; see [phase5-1-report.md](phase5-1-report.md)). **Phase 5.2 completed** infrastructure only (deterministic engine core/frame model/selectors/derived writer/spool/provenance primitives; see [phase5-2-report.md](phase5-2-report.md)); the nine operation semantics and later phases remain unimplemented and gated. Each phase has explicit scope, non-goals, acceptance criteria, tests, security requirements, expected files, dependencies and exit criteria.
 
 ## Global constraints (all phases)
 
@@ -29,21 +29,23 @@
 
 ## Phase 5.2 — Deterministic transformation engine and canonical derived writer
 
-**Scope:** Implement transformation model core without publishing: working frame/record model, current-position semantics, selectors (`all`, `indices`, `sample` with BLAKE3 rank domain), JSON Pointer strict resolution/mutations for v1, canonical modified-record serializer, untouched-byte preservation, framing slot rules, per-step counts/hashes, bounded memory/spool scaffolding, exit 28 typed errors.
+**Status: completed** (infrastructure only; see [phase5-2-report.md](phase5-2-report.md); 22 new tests, 293 total). **The nine operation semantics are not implemented.**
 
-**Non-goals:** No run CLI/manifest/publication yet; no raw byte/UTF-8/JSON syntax corruption; no detection/normalization stages; no dependency on random/time/locale.
+**Scope implemented:** internal input/working frame/record model preserving payload vs LF/CRLF/NONE/empty-line distinctions and source provenance; streaming `DerivedWriter` preserving untouched bytes/terminators, canonical modified payload bytes, no automatic final newline, strict framing and limits; public deterministic selector resolution (`all`, `indices`, seed/step BLAKE3 `sample`); bounded temporary spool-backed internal engine with ordered step execution, step before/after stream hashes/counts, affected counts, test-only internal operation support, error context (step/transform/working/source record), output-limit preflight, spool cleanup, and shared canonical JSON codec wrappers (`parse_json_value`/`canonicalize_json_value`). New domains: selector rank and derived stream hash (`aegis.experiment.select.v1\0`, `aegis.experiment.stream.v1\0`); additive exit code 28 constant.
 
-**Expected files:** `src/transform.rs` (new), additive `src/hashing.rs` selector/stream domains, `tests/transform_api.rs` / module unit tests, `docs/phase5/p5-2-report.md`.
+**Non-goals (deferred to P5.3+):** No execution of the nine v1 operations (`remove_field`, `add_field`, `rename_field`, `replace_value`, `truncate_string`, `shift_timestamp`, `drop_record`, `duplicate_record`, `reorder_records`), no JSON Pointer mutation implementation exposed, no run/manifest/publication/verify/compare CLI, no raw byte/UTF-8/JSON-syntax corruption, no detection/normalization stages, no dependency on random/time/locale/network, no SQLite writes/schema change.
 
-**Tests/acceptance:** P5-TRN-001..013 core ops P0 coverage (baseline exact bytes, each transform/preconditions, selector determinism, framing/NONE/empty-line rules, canonical serializer goldens); property invariants baseline/no-mutation/determinism/truncation/terminator validity; output/serializer golden vectors pinned; bounded memory evidence via design/unit tests; no stdout/published artifacts.
+**Expected files (implemented):** `src/transform.rs`, additive `src/hashing.rs` selector/stream domains/functions, additive `src/validation.rs` exit 28 constant, `src/lib.rs` module export, `src/experiment_contract.rs` shared strict JSON codec wrappers, `tests/transform_api.rs` (10 integration tests), 12 module unit tests, `docs/phase5/phase5-2-report.md`.
 
-**Security:** no eval/scripting; strict pointer/literal depth; limits/overflow checked; malformed records rejected via existing boundary; deterministic encoding independent of locale/host.
+**Tests/acceptance:** engine baseline exact bytes/mixed framing/empty file/NONE; ordered internal test operations and hash-chain step summaries; per-record original identity/hashes/lineage/last-application provenance; error context and no output on failures; writer byte-exactness/no extra newline/CRLF/empty-line/modified canonical bytes; limits exact/over boundaries/combined/record-payload-excluded terminator/overflow; partial/broken-pipe/`/dev/full` write failures/poisoned writer; invalid input sequences/spool cleanup; selector all/indices/sample determinism and fail-closed errors with independent golden vectors; stream-hash golden vectors; 10,000-record incremental engine run with sink; existing 271 tests preserved.
 
-**Dependencies:** P5.1 canonical encoder/contract. **Exit criteria:** transformation library tests/property subset/full gates green; report committed; operations callable in-crate for P5.3/P5.4.
+**Security:** deterministic BLAKE3 selector ranks (no PRNG/HashMap order), bounded/output-limit prechecks before writing, failed-writer poisoning and no success report after partial writes, exclusive 0600 temp spool files best-effort cleanup (crash residue documented plaintext), no eval/scripting/network/unsafe/new dependencies/schema changes.
+
+**Dependencies:** P5.1 contract/canonical codec. **Exit criteria:** infrastructure tests/full gates green, report committed; P5.3 can implement real operations through internal `TransformOperation`/`TempSpool` integration points without rewriting engine/writer.
 
 ## Phase 5.3 — Fault injection primitives and complete v1 operation semantics
 
-**Scope:** Complete all nine v1 operations and taxonomy recipes: `remove_field`, `add_field`, `replace_value`, `rename_field`, `truncate_string`, `shift_timestamp`, `drop_record`, `duplicate_record`, `reorder_records`; strict preconditions/type/order/timestamp/golden tests; output limits enforcement (bytes/records/record bytes); duplicate amplification/strict UTF-8 truncation/timestamp arithmetic; comprehensive failure code coverage.
+**Scope:** Complete all nine v1 operations and taxonomy recipes: `remove_field`, `add_field`, `rename_field`, `replace_value`, `truncate_string`, `shift_timestamp`, `drop_record`, `duplicate_record`, `reorder_records`; implement the actual JSON Pointer mutation and structural frame-slot rules (drop/duplicate/reorder preserving LF/CRLF/NONE/empty-line rules) through the Phase 5.2 internal engine integration points; strict preconditions/type/order/timestamp/golden tests; output limits enforcement (bytes/records/record bytes); duplicate amplification/strict UTF-8 truncation/timestamp arithmetic; comprehensive failure code coverage. No generic public operation/plugin API.
 
 **Non-goals:** No new op categories (raw byte, merge/split, regex predicates, line ending ops); no publication/verify; no detection rules.
 

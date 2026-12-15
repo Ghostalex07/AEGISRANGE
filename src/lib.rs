@@ -13,4 +13,5 @@ pub mod replay;
 pub mod replay_manifest;
 pub mod safe_path;
 pub mod store;
+pub mod transform;
 pub mod validation;

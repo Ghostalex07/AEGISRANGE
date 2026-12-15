@@ -9,7 +9,7 @@
 
 > Local-first telemetry integrity and detection engineering lab — preserve exact evidence bytes, verify what the pipeline actually observed, and locate the first stage where observability or detection breaks.
 
-**Status:** Phases 0–4 implemented, including Phase 4.1 audit remediation. **243 tests passing locally.** Phase 4 adds exact-byte reconstruction, deterministic exact-byte replay with canonical manifests, manifest-last publication and independent `verify-replay`: see [P4-8 report](docs/phase4/p4-8-report.md), [P4.1.1](docs/phase4/p4-1-1-report.md), [P4.1.2](docs/phase4/p4-1-2-report.md), [P4.1.3](docs/phase4/p4-1-3-report.md) and [ADR-0021](docs/decisions/0021-reconstruction-and-deterministic-replay.md).
+**Status:** Phases 0–4 implemented, including Phase 4.1 audit remediation. **243 tests passing locally.** Phase 4 adds exact-byte reconstruction, deterministic exact-byte replay with canonical manifests, manifest-last publication and independent `verify-replay`: see [P4-8 report](docs/phase4/p4-8-report.md), [P4.1.1](docs/phase4/p4-1-1-report.md), [P4.1.2](docs/phase4/p4-1-2-report.md), [P4.1.3](docs/phase4/p4-1-3-report.md) and [ADR-0021](docs/decisions/0021-reconstruction-and-deterministic-replay.md). **Phase 5.0.1 controlled fault-injection architecture decisions are closed and approved; Phase 5.1 implementation is pending/partial and fault injection/execution remain unimplemented**; see [Phase 5 design report](docs/phase5/report.md), [ADR-0022 (accepted for design)](docs/decisions/0022-declarative-fault-experiment-contract.md) and [ADR-0023 (proposed; implementation-dependent contracts pending)](docs/decisions/0023-experiment-provenance-verification-and-comparison.md).
 
 ---
 
@@ -90,7 +90,7 @@ AEGISRANGE approaches telemetry as a pipeline and produces verifiable evidence a
 | Deterministic identity | Canonical logical dataset path + semantic configuration fingerprint → `ing_` + 128-bit hex id; no timestamps in identity |
 | Local privacy | No network, no cloud, no execution of dataset content, no elevated privileges required for processing; `#![forbid(unsafe_code)]` in this crate |
 
-> Scope reminder: Phase 4 implements exact-byte reconstruction and replay (not detection execution). Normalized event derivation, controlled fault injection, diagnosis engine and Sigma integration are **not implemented yet** and belong to later phases. AEGISRANGE is not a full detection engine today.
+> Scope reminder: Phase 4 implements exact-byte reconstruction and replay (not detection execution). Controlled fault injection is **designed in Phase 5.0 but not implemented**; normalized event derivation, diagnosis engine and Sigma integration are **not implemented yet** and belong to later phases. AEGISRANGE is not a full detection engine today.
 
 ---
 
@@ -198,7 +198,8 @@ Detailed contracts: [integrity contract](docs/phase3/integrity-contract.md), [pe
 | 3.1 | Completed | Integrity hardening: metadata binding, state/checkpoint invariants, resume pre-verification, orphan detection, schema/canonical-path guards |
 | 3.2 / 3.2.1 | Completed | Source identity (`full_source_hash`, `aegis.source.v1`); Phase 3.2.1 verification/migration hardening: EOF source-hash checks for all states, orphan detection in all tables, explicit `store migrate`, trust-model documentation |
 | 4 | Completed | Exact-byte reconstruction, deterministic exact-byte replay with semantic revalidation, canonical manifest, manifest-last publication, independent `verify-replay`, hardening and benchmarks |
-| 5+ | Not started | Controlled fault injection/diagnosis/Sigma/Linux collector/release quality phases |
+| 5 | Design decisions closed; Phase 5.1 pending/partial (execution not implemented) | Controlled fault-injection experiments: Phase 5.0/5.0.1 architecture decisions closed; experiment definition validation is the Phase 5.1 scope; no transformation execution or fault injection yet |
+| 6+ | Not started | Diagnosis/Sigma/Linux collector/release quality phases |
 
 **Tests:** 243 passing locally (`cargo test --locked`): 63 library unit tests and integration suites for CLI, hashing, ingestion, store, validation, reconstruction, replay, manifests, publication, integrity and schema hardening. No fuzzing, formal verification or coverage percentage is claimed.
 
@@ -395,7 +396,8 @@ The central English index is [docs/README.md](docs/README.md). Key entry points:
 
 - **Architecture and overview:** [docs/architecture/overview.md](docs/architecture/overview.md), [Phase 3 design](docs/phase3/design.md), [source identity design](docs/phase3-2/source-identity-design.md)
 - **Research and prior art:** [docs/research/](docs/research/), [competitive analysis](docs/research/competitive-analysis.md), [originality analysis](docs/research/originality-analysis.md), [Rust ecosystem](docs/research/rust-ecosystem.md), [research log](docs/research/research-log.md)
-- **Architecture Decision Records:** [docs/decisions/](docs/decisions/) (ADR-0001…0021), including [ADR-0017 store](docs/decisions/0017-persistent-evidence-store.md), [ADR-0018 Phase 3.1](docs/decisions/0018-phase3-1-integrity-hardening.md), [ADR-0019 source identity](docs/decisions/0019-source-identity-and-immutability.md), [ADR-0020 explicit migration](docs/decisions/0020-explicit-legacy-migration-and-verification-hardening.md), [ADR-0021 Phase 4 replay](docs/decisions/0021-reconstruction-and-deterministic-replay.md)
+- **Architecture Decision Records:** [docs/decisions/](docs/decisions/) (ADR-0001…0023), including [ADR-0017 store](docs/decisions/0017-persistent-evidence-store.md), [ADR-0018 Phase 3.1](docs/decisions/0018-phase3-1-integrity-hardening.md), [ADR-0019 source identity](docs/decisions/0019-source-identity-and-immutability.md), [ADR-0020 explicit migration](docs/decisions/0020-explicit-legacy-migration-and-verification-hardening.md), [ADR-0021 Phase 4 replay](docs/decisions/0021-reconstruction-and-deterministic-replay.md), [ADR-0022 Phase 5 experiment contract](docs/decisions/0022-declarative-fault-experiment-contract.md), [ADR-0023 Phase 5 provenance/verification](docs/decisions/0023-experiment-provenance-verification-and-comparison.md)
+- **Phase 5 design (not implemented):** [Phase 5.0 design report](docs/phase5/report.md), [research](docs/phase5/research.md), [experiment contract](docs/phase5/experiment-contract.md), [transformation model](docs/phase5/transformation-model.md), [provenance](docs/phase5/provenance-and-integrity.md), [security review](docs/phase5/security-review.md), [implementation plan](docs/phase5/implementation-plan.md)
 - **Phase 4 replay and reconstruction:** [report](docs/phase4/report.md), [architecture](docs/phase4/architecture.md), [reconstruction contract](docs/phase4/reconstruction-contract.md), [replay contract](docs/phase4/replay-contract.md), [security review](docs/phase4/security-review.md), [test matrix](docs/phase4/test-matrix.md), [P4-8 closure and benchmarks](docs/phase4/p4-8-report.md), [P4.1.1 integrity remediation](docs/phase4/p4-1-1-report.md), [P4.1.2 manifest/store hardening](docs/phase4/p4-1-2-report.md), [P4.1.3 docs and reproducible benchmarks](docs/phase4/p4-1-3-report.md), [P4.1.4 re-audit closure](docs/phase4/p4-1-4-report.md), [Phase 4 independent audit](docs/audits/phase4-independent-audit.md), [Phase 4.1 re-audit](docs/audits/phase4-1-independent-reaudit.md), [implementation reports](docs/phase4/p4-0-report.md)
 - **Phase 3.2.1 hardening:** [report](docs/phase3-2-1/report.md), [verification hardening](docs/phase3-2-1/verification-hardening.md), [migration contract](docs/phase3-2-1/migration-contract.md), [security review](docs/phase3-2-1/security-review.md), [test matrix](docs/phase3-2-1/test-matrix.md)
 - **Ingestion:** [Phase 2 design](docs/phase2/ingestion-design.md), [Phase 2.1 hardening](docs/phase2-1/report.md)
@@ -418,7 +420,7 @@ Historical Phase 0–3.1 documents are primarily in Spanish and are preserved fo
 | 2 / 2.1 | Safe JSONL ingestion and hardening | Done |
 | 3 / 3.1 / 3.2 / 3.2.1 | Persistent evidence, hashing, checkpoints, integrity hardening, source identity, explicit migration | Done |
 | 4 | Deterministic reconstruction/replay over persisted evidence, canonical manifests, publication and verify-replay | Done |
-| 5 | Controlled fault injection | Not started |
+| 5 | Controlled fault injection | Design decisions closed (Phase 5.0.1); Phase 5.1 implementation pending/partial |
 | 6 | Rule-based diagnosis with evidence | Not started |
 | 7 | Sigma interoperability (deferred) | Not started |
 | 8 | Linux collector / auditd / eBPF (advanced, deferred) | Not started |

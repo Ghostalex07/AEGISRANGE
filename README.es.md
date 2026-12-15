@@ -9,7 +9,7 @@
 
 > Laboratorio local-first de integridad de telemetría e ingeniería de detección: conserva los bytes exactos de la evidencia, verifica lo que el pipeline observó realmente y localiza la primera etapa donde se rompe la observabilidad o la detección.
 
-**Estado:** Fases 0–4 implementadas, incluida la remediación de auditoría Fase 4.1. **243 tests en verde en local.** La Fase 4 añade reconstrucción exacta de bytes, replay determinista exacto con manifiestos canónicos, publicación manifest-last y `verify-replay` independiente: ver [informe P4-8](docs/phase4/p4-8-report.md), [P4.1.1](docs/phase4/p4-1-1-report.md), [P4.1.2](docs/phase4/p4-1-2-report.md), [P4.1.3](docs/phase4/p4-1-3-report.md) y [ADR-0021](docs/decisions/0021-reconstruction-and-deterministic-replay.md).
+**Estado:** Fases 0–4 implementadas, incluida la remediación de auditoría Fase 4.1. **243 tests en verde en local.** La Fase 4 añade reconstrucción exacta de bytes, replay determinista exacto con manifiestos canónicos, publicación manifest-last y `verify-replay` independiente: ver [informe P4-8](docs/phase4/p4-8-report.md), [P4.1.1](docs/phase4/p4-1-1-report.md), [P4.1.2](docs/phase4/p4-1-2-report.md), [P4.1.3](docs/phase4/p4-1-3-report.md) y [ADR-0021](docs/decisions/0021-reconstruction-and-deterministic-replay.md). **Las decisiones de arquitectura de la Fase 5.0.1 de inyección controlada de fallos están cerradas y aprobadas; la implementación de la Fase 5.1 está pendiente/parcial y la inyección de fallos/ejecución siguen sin implementarse**; ver [informe de diseño Fase 5](docs/phase5/report.md), [ADR-0022 (aceptado para diseño)](docs/decisions/0022-declarative-fault-experiment-contract.md) y [ADR-0023 (propuesto; contratos dependientes de implementación pendientes)](docs/decisions/0023-experiment-provenance-verification-and-comparison.md).
 
 ---
 
@@ -86,7 +86,7 @@ AEGISRANGE trata la telemetría como un pipeline y produce evidencia verificable
 | Identidad determinista | Ruta lógica canónica del dataset + fingerprint de configuración semántica → `ing_` + 128 bits hex; sin timestamps en la identidad |
 | Privacidad local | Sin red, nube ni ejecución de contenido; no requiere privilegios elevados para procesar; `#![forbid(unsafe_code)]` en este crate |
 
-> Alcance: la Fase 4 implementa reconstrucción y replay exactos (no ejecución de detecciones). La derivación de eventos normalizados, la inyección controlada de fallos, el motor de diagnóstico e integración Sigma **aún no están implementados**. AEGISRANGE no es hoy un motor de detección completo.
+> Alcance: la Fase 4 implementa reconstrucción y replay exactos (no ejecución de detecciones). La inyección controlada de fallos está **diseñada en la Fase 5.0 pero no implementada**; la derivación de eventos normalizados, el motor de diagnóstico e integración Sigma **aún no están implementados**. AEGISRANGE no es hoy un motor de detección completo.
 
 ## Cómo funciona
 
@@ -179,7 +179,8 @@ Contratos: [contrato de integridad](docs/phase3/integrity-contract.md), [esquema
 | 3.1 | Completada | Hardening de integridad: metadatos, estados/checkpoints, pre-verificación de reanudación, huérfanos, rutas canónicas y esquema |
 | 3.2 / 3.2.1 | Completada | Identidad de fuente (`full_source_hash`, `aegis.source.v1`); Fase 3.2.1: verificación de hash completo en EOF para todos los estados, detección de huérfanos en todas las tablas, `store migrate` explícito y modelo de confianza documentado |
 | 4 | Completada | Reconstrucción exacta de bytes, replay determinista exacto con validación semántica, manifiestos canónicos, publicación manifest-last, verificación independiente (`verify-replay`) y hardening Fase 4.1 |
-| 5+ | No iniciada | Inyección controlada de fallos, diagnóstico, interoperabilidad Sigma, colector Linux y calidad/release |
+| 5 | Decisiones de diseño cerradas; Fase 5.1 pendiente/parcial (ejecución no implementada) | Experimentos de inyección controlada de fallos: decisiones de arquitectura Fase 5.0/5.0.1 cerradas; validación de definiciones es el alcance de Fase 5.1; aún sin motor de transformación ni inyección de fallos |
+| 6+ | No iniciada | Diagnóstico, interoperabilidad Sigma, colector Linux y calidad/release |
 
 **Tests:** 243 en verde en local (`cargo test --locked`). No se afirma fuzzing, verificación formal ni porcentaje de cobertura.
 
@@ -323,7 +324,8 @@ Grupos (243 en total): unitarios lib (63), CLI ingest (11), CLI reconstruct (6),
 
 - **Arquitectura:** [overview](docs/architecture/overview.md), [Phase 3 design](docs/phase3/design.md), [source identity design](docs/phase3-2/source-identity-design.md)
 - **Investigación:** [docs/research/](docs/research/), [competitive analysis](docs/research/competitive-analysis.md), [originality analysis](docs/research/originality-analysis.md), [research log](docs/research/research-log.md)
-- **ADRs:** [docs/decisions/](docs/decisions/) (ADR-0001…0021), incluidos [ADR-0017](docs/decisions/0017-persistent-evidence-store.md), [ADR-0018](docs/decisions/0018-phase3-1-integrity-hardening.md), [ADR-0019](docs/decisions/0019-source-identity-and-immutability.md), [ADR-0020](docs/decisions/0020-explicit-legacy-migration-and-verification-hardening.md), [ADR-0021](docs/decisions/0021-reconstruction-and-deterministic-replay.md)
+- **ADRs:** [docs/decisions/](docs/decisions/) (ADR-0001…0023), incluidos [ADR-0017](docs/decisions/0017-persistent-evidence-store.md), [ADR-0018](docs/decisions/0018-phase3-1-integrity-hardening.md), [ADR-0019](docs/decisions/0019-source-identity-and-immutability.md), [ADR-0020](docs/decisions/0020-explicit-legacy-migration-and-verification-hardening.md), [ADR-0021](docs/decisions/0021-reconstruction-and-deterministic-replay.md), [ADR-0022](docs/decisions/0022-declarative-fault-experiment-contract.md), [ADR-0023](docs/decisions/0023-experiment-provenance-verification-and-comparison.md)
+- **Diseño Fase 5 (no implementado):** [informe de diseño Fase 5.0](docs/phase5/report.md), [investigación](docs/phase5/research.md), [contrato de experimento](docs/phase5/experiment-contract.md), [modelo de transformaciones](docs/phase5/transformation-model.md), [procedencia](docs/phase5/provenance-and-integrity.md), [seguridad](docs/phase5/security-review.md), [plan de implementación](docs/phase5/implementation-plan.md)
 - **Replay y reconstrucción Fase 4:** [informe](docs/phase4/report.md), [arquitectura](docs/phase4/architecture.md), [contrato de reconstrucción](docs/phase4/reconstruction-contract.md), [contrato de replay](docs/phase4/replay-contract.md), [seguridad](docs/phase4/security-review.md), [matriz de tests](docs/phase4/test-matrix.md), [cierre P4-8 y benchmarks](docs/phase4/p4-8-report.md), [remediación de integridad P4.1.1](docs/phase4/p4-1-1-report.md), [hardening de manifiesto/esquema P4.1.2](docs/phase4/p4-1-2-report.md), [docs y benchmarks reproducibles P4.1.3](docs/phase4/p4-1-3-report.md), [cierre de reauditoría P4.1.4](docs/phase4/p4-1-4-report.md), [auditoría independiente Fase 4](docs/audits/phase4-independent-audit.md), [reauditoría Fase 4.1](docs/audits/phase4-1-independent-reaudit.md), [informes de implementación](docs/phase4/p4-0-report.md)
 - **Hardening Fase 3.2.1:** [informe](docs/phase3-2-1/report.md), [verificación](docs/phase3-2-1/verification-hardening.md), [contrato de migración](docs/phase3-2-1/migration-contract.md), [seguridad](docs/phase3-2-1/security-review.md), [matriz de tests](docs/phase3-2-1/test-matrix.md)
 - **Ingesta:** [Phase 2 design](docs/phase2/ingestion-design.md), [Phase 2.1](docs/phase2-1/report.md)
@@ -344,7 +346,7 @@ La documentación histórica de Fases 0–3.1 está mayoritariamente en español
 | 2 / 2.1 | Ingesta JSONL segura y hardening | Hecha |
 | 3 / 3.1 / 3.2 / 3.2.1 | Evidencia persistente, hashing, checkpoints, hardening, identidad de fuente, migración explícita | Hecha |
 | 4 | Reconstrucción/replay determinista exacto, manifiestos canónicos, publicación y verify-replay | Hecha |
-| 5 | Inyección controlada de fallos | No iniciada |
+| 5 | Inyección controlada de fallos | Decisiones de diseño cerradas (Fase 5.0.1); implementación Fase 5.1 pendiente/parcial |
 | 6 | Diagnóstico basado en reglas y evidencia | No iniciada |
 | 7 | Interoperabilidad Sigma (diferida) | No iniciada |
 | 8 | Colector Linux / auditd / eBPF (avanzado, diferido) | No iniciada |

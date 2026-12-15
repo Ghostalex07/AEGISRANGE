@@ -1,0 +1,140 @@
+# Phase 5 — Controlled Fault Injection Design Report
+
+**Status:** Phase 5.0 research/design complete; **Phase 5.0.1 architecture decisions closed and approved (2026-12-15)**. Phase 5.1 implementation is next; transformation execution, manifests, publication, verification/comparison and fault injection remain unimplemented. No SQLite schema or production dependency changes exist. ADR-0022 is Accepted for the approved design contract; ADR-0023 architecture direction is accepted while implementation-dependent provenance/verification/comparison contracts remain pending implementation/verification (see ADR status notes).
+
+**Date:** 2026-12-15
+
+**Design package:** this report; [research](research.md); [problem definition](problem-definition.md); [fault taxonomy](fault-taxonomy.md); [experiment contract](experiment-contract.md); [transformation model](transformation-model.md); [execution architecture](execution-architecture.md); [provenance and integrity](provenance-and-integrity.md); [comparison model](comparison-model.md); [security review](security-review.md); [test matrix](test-matrix.md); [implementation plan](implementation-plan.md); ADRs [0022](../decisions/0022-declarative-fault-experiment-contract.md) and [0023](../decisions/0023-experiment-provenance-verification-and-comparison.md).
+
+## 1. Executive summary
+
+Phase 5 should add controlled, deterministic semantic fault injection over **immutable stored evidence**, with no store schema change. The smallest coherent design is:
+
+- a declarative, content-addressed experiment definition (`aegis.experiment/v0.2`, new version; existing v0.1 frozen) naming one verified `ingestion_id`, a seed, explicit limits and an ordered list of v1 transformations;
+- a synchronous, bounded, deterministic transformation engine that preserves untouched record/frame bytes and writes only field-selected records with a versioned canonical JSON serializer;
+- external derived JSONL output plus a self-contained canonical run manifest (`aegis.experiment.manifest.v1`) published manifest-last with explicit incomplete-publication exit 31;
+- independent `experiment verify` recomputation (manifest/definition/evidence/hashes/optional output first-difference) and observational `experiment compare` first-divergence attribution;
+- additive exit codes 27–31; no SQLite schema/migration, no new production dependency, no `unsafe`, no detection/Sigma/diagnosis, no network/live-system chaos.
+
+**Decision status (Phase 5.0.1):** the architecture decisions are approved and closed: Option A stateless external artifacts; `aegis.experiment/v0.2` with frozen v0.1; exact numeric canonicalization policy; strict RFC 3339 `shift_timestamp` future contract; per-record provenance and explicit JSONL framing rules. Phase 5.1 is authorized to implement the experiment-definition contract/validator only; phases 5.2–5.7 remain gated/unimplemented.
+
+## 2. Current baseline
+
+Verified on 2026-12-15 before writing this package:
+
+- Branch `main`, HEAD `12156ad47f7e37eac860fb3b5e440668d153a4cb` (`docs(phase4.1): complete independent re-audit and closure`), clean working tree.
+- GitHub Actions run `49573861112` for that SHA: completed, conclusion `success`.
+- Local `cargo test --locked`: **243 tests passed** (63 library unit tests and integration suites listed in README); no ignored/failed tests.
+- Existing stack: Rust 1.91.1 edition 2024, synchronous, `#![forbid(unsafe_code)]`, `aegis` CLI, SQLite `aegis.store/v1` with exact schema/DDL allowlist, BLAKE3 versioned contracts, read-only reconstruction/replay/verify-replay, manifest-last publication, explicit legacy migration, Phase 4.1 audit clearance.
+- `aegis.experiment/v0.1` is minimal/frozen; Phase 0 drafts and ADR-0006 were not implemented and conflict in parts with current schema/contracts; this package documents refinements instead of silently reinterpreting them.
+
+## 3. Research findings
+
+Primary-source review ([research.md](research.md), accessed 2026-12-15) covered chaos/fault-injection and deterministic simulation (Principles of Chaos Engineering, FoundationDB Simulation, Antithesis, TigerBeetle VOPR, Pumba, AWS FIS, Linux fault-injection docs, Chaos Mesh, Jepsen, LitmusChaos, Toxiproxy), JSON patch/pointer/jq, telemetry/detection/normalization (OpenTelemetry Collector, Sigma spec/sigma-cli/pySigma, OCSF, ECS), provenance/integrity (in-toto, SLSA, W3C PROV, Merkle/Certificate Transparency), and property-based/data-corruption testing (QuickCheck, Hypothesis, proptest, PyJFuzz).
+
+Key findings:
+
+- Mature fault systems separate experiment definition/targets/actions/guardrails/observability; deterministic simulation binds seed **and code/config version**, not seed alone.
+- JSON Patch/Pointer supply operation/path vocabulary but are permissive/byte-lossy and carry no provenance; jq/interpreter serialization is version/precision-dependent and should not be embedded.
+- OTel Collector has ordered transform/filter processors but is not a documented controlled fault-injection framework and does not preserve original bytes/provide independent verification.
+- Sigma/OCSF/ECS are detection/schema vocabularies, not mutation/provenance contracts.
+- in-toto/SLSA/PROV/Merkle contribute plan-vs-step evidence, artifact hashes and domain separation, but signing/PKI/transparency claims must not be copied without trust anchors.
+- Property-based testing contributes invariants/shrinking/state machines, not proof or an authoritative failure store.
+- A defensible (not unique) contribution is the **composition**: immutable exact-byte evidence + versioned deterministic transformation definitions + canonical manifests + independent recomputation + precise first-divergence attribution in one local, synchronous, unsafe-free Rust tool. No absolute originality claim is made.
+
+## 4. Problem definition
+
+Define and verify deterministic semantic corruptions of stored telemetry without mutating original evidence, so future work (Phase 6 diagnosis/detection experiments) can study where integrity/detection breaks. Phase 5 answers “what exactly changed and can it be reproduced/verified?”; it does not evaluate detections or diagnose failure causes.
+
+Goals: strict declarative operations; read-only immutable evidence; reproducible deterministic output/IDs; five separate layers (original evidence, definition, transformations, generated output, verification result); self-contained manifest and manifest-last publication; independent verify; first byte/record/field divergence and earliest step attribution; bounded inputs/memory; fail-closed typed errors; existing guarantees/tests preserved.
+
+Non-goals: SQLite schema/catalog, normalization stage, raw byte/UTF-8/line-ending corruption in v1, arbitrary scripts/regex/predicates, detection/Sigma/diagnosis, network/kernel/disk/live-system chaos, signatures/MAC/anchors, REST/UI/cloud/async. Details: [problem-definition.md](problem-definition.md).
+
+## 5. Fault taxonomy
+
+Categories: **A structural** (field removal/addition/rename/nesting/shape); **B type/value/normalization** (type change, explicit null, replacement, incorrect normalization, string truncation, defaults/floats); **C temporal** (timestamp shift/format/precision/removal/type; no clock manipulation); **D cardinality/ordering** (record drop/duplicate/reorder; raw truncation/merge/split deferred); **E encoding/framing** (canonical reserialization on touched records supported; line-ending mutation and invalid UTF-8/JSON/duplicate-key generation deferred); **F schema/contract** (schema version/required field/extra field recipes via literals); **G transport/live provenance** out of v1.
+
+First-version scope is deliberately small: nine JSON operations (`remove_field`, `add_field`, `rename_field`, `replace_value`, `truncate_string`, `shift_timestamp`, `drop_record`, `duplicate_record`, `reorder_records`) with fail-on-missing-target semantics, explicit current-record-index/sample selection and exact frame-slot rules. Taxonomy entries map to primitives; no dedicated script/normalization engine. Details: [fault-taxonomy.md](fault-taxonomy.md).
+
+## 6. Proposed experiment model
+
+New strict JSON schema `aegis.experiment/v0.2` (v0.1 untouched): `schema_version`, `transform_contract: "aegis.transform.v1"`, `title`, optional `description`, `seed` (≤2^53−1), `source.ingestion_id`, explicit `limits` (`max_output_bytes`, `max_output_records`, `max_output_record_bytes` bounded by existing hard ceilings) and ordered `transformations[]` (≤64). No paths/outputs in definitions; hard 64 KiB bounded regular-file cap; unknown/missing fields, duplicate keys, BOM/invalid UTF-8/depth violations rejected (exit 27). Canonical JSON `aegis.canonical-json.v1` defines acyclic `definition_hash` and `experiment_id` (`exp_`+32 hex); no timestamps/host/locale. Details: [experiment-contract.md](experiment-contract.md).
+
+## 7. Transformation semantics
+
+Input is verified evidence frames (records + empty lines). Empty lines stay at original frame positions. Untouched records retain exact bytes/terminators; field-selected records are rewritten with `aegis.canonical-json.v1`; zero-transformation baseline is byte-identical to reconstruction. Operations use RFC 6901 JSON Pointers to object members; selectors are `all`, explicit ascending indices or seeded deterministic BLAKE3-ranked sample using `aegis.experiment.select.v1\0` (seed+step index+working index, no PRNG/platform randomness). `drop_record` removes record frames leaving empty lines; `duplicate_record` inserts immediately after source with deterministic `NONE`→LF/duplicate NONE rule; `reorder_records` permutes payloads among explicitly listed slots keeping slot terminators/empty lines. Fail on missing/existing/type/order/timestamp/output-limit conditions (exit 28), no silent skips; sequential composition; bounded streaming with optional exclusive temp spool; no new dependencies. `shift_timestamp` uses strict RFC 3339 subset and deterministic UTC proleptic-Gregorian arithmetic. Details: [transformation-model.md](transformation-model.md).
+
+## 8. Evidence preservation model
+
+All Phase 5 commands open SQLite `SQLITE_OPEN_READ_ONLY` with busy timeout/foreign keys and one read snapshot; reuse Phase 4 schema/DDL, orphan, metadata, frame/checkpoint/source checks. Never write/repair/migrate original evidence; unmigrated legacy returns 21. Eligibility matches Phase 4: modern complete/EOF `in_progress_at_eof` → `modern_source_verified`; migrated legacy complete → `legacy_migrated_internal_only` null source fields never upgraded; partial/failed/legacy-partial/corrupt rejected 13/14/15/22/23. Input is reconstructed only from store frames (never original dataset path). Derived output is external, explicitly not evidence, never inserted into store. Details: [provenance-and-integrity.md](provenance-and-integrity.md).
+
+## 9. Execution architecture
+
+Stateless Option A: read-only evidence + definition → external derived output + self-contained manifest; verify/compare recompute read-only. `experiment run` requires new `--output` and `--manifest` (no stdout transformed mode); pre-verifies evidence; runs bounded ordered transforms; writes output temp, computes step/final hashes/counts, writes manifest temp, syncs both, publishes output then manifest no-replace (commit marker); failure after output publish attempts cleanup and exits 31 with uncommitted output report if needed; crash leaves uncommitted output/temp/spool residue, no false manifest. No SQLite tables/migration. Proposed modules `experiment_contract`, `transform`, `experiment_manifest`, `experiment`, small reuse of publication/hashing/cli. Details: [execution-architecture.md](execution-architecture.md).
+
+## 10. Provenance model
+
+Five non-conflated layers: immutable store evidence; experiment definition; applied transformations (recomputed per-step summaries); generated output; ephemeral verification/comparison result. Self-contained canonical manifest `aegis.experiment.manifest.v1` (cap 256 KiB) embeds canonical definition, contracts, definition hash/experiment ID, source binding/state/level/source fields, input hash/counts, output hash/counts, ordered step summaries (`step_index`, `transform_id`, `op`, affected count, before/after stream hashes, cumulative counts). Body excludes `manifest_hash`/`run_id`; full sorted. New versioned domains for definition hash, experiment ID, selector rank, derived stream/step hash, manifest body hash, run ID (`aegis.experiment.*.v1\0`); input evidence hash uses existing source domain; existing domains unchanged. Acyclic derivation; no timestamps/paths/host; local unkeyed hashes not authenticity. Verify recomputes in fixed order and never trusts manifest; optional output comparison reports first differing 0-based offset/lengths/hashes/bytes and never mutates. Details: [provenance-and-integrity.md](provenance-and-integrity.md).
+
+## 11. Comparison model
+
+`experiment compare` verifies manifest/store first, then compares verified original baseline with each cumulative step/final derived stream: raw byte first-difference offset (0-based) and lengths/hashes; record provenance counts/attribution for modified/dropped/duplicated/reordered records; JSON Pointer field changes where JSON semantic diff applies; earliest responsible transformation step/ID; baseline byte-identical flag; transforms that revert bytes still show non-empty provenance. Observations/differences are not detection PASS/FAIL or diagnosis; differences exit 0, invalid inputs use proper errors. Bounded report/streaming, no persistent diff database, no mutation. Details: [comparison-model.md](comparison-model.md).
+
+## 12. Security analysis
+
+Threats/mitigations: read-only evidence snapshot prevents store mutation; declarative data-only transforms prevent code/command injection; strict bounded regular-file reads/caps/limits prevent bombs/amplification; definitions have no paths/URLs; exclusive create-new temps/no-replace/publication cleanup protect filesystem; strict manifest/schema/hash recomputation prevents tampering/legacy upgrade; field-selected canonical rewrite and untouched-byte preservation are explicit; verification/compare read-only. Residual/accepted limits: AUDIT3-009 no authenticity/signatures/MAC/anchoring against coherent DB+file writer; operator-trusted parent dirs/TOCTOU; manifest-last not two-file atomicity; stdout non-rollback avoided by file-only run; plaintext temp/spool residue; no external audit/fuzzing/formal proof; no detection/Sigma/network/kernel/disk faults. Details: [security-review.md](security-review.md).
+
+## 13. CLI proposal
+
+```console
+aegis experiment validate <EXPERIMENT.json> [--format text|json]
+aegis experiment run <STORE> <EXPERIMENT.json> --output <FILE> --manifest <FILE> [--format text|json]
+aegis experiment verify <STORE> <MANIFEST.json> [--output <FILE>] [--format text|json]
+aegis experiment compare <STORE> <MANIFEST.json> [--format text|json]
+```
+
+No separate `inspect` v1 (`verify --format json` gives verified definition/step summary); no manifest-only/ID-only store lookup because Option A has no catalog; no transformed stdout mode. Outputs controlled/deterministic; existing CLI policies preserved; additive exit codes 27 definition invalid, 28 transformation failed, 29 manifest invalid, 30 verification failed, 31 publication incomplete; existing 0, 2–26 unchanged. Detailed behavior: [execution-architecture.md](execution-architecture.md) §6–7.
+
+## 14. Architecture alternatives
+
+| Option | Description | Assessment |
+|---|---|---|
+| **A — Stateless external artifacts (recommended)** | Store holds only original evidence; definitions/output/manifests are external files; verify recomputes read-only | Lowest complexity; preserves exact store schema/read-only/Phase 4 model; portable; no migration; no experiment catalog. Consistent with Phase 4 deferred replay history. |
+| **B — Persist experiment metadata/outputs in SQLite** | New tables/columns, migrations, FK/orphans/retention | Requires new schema version/migration or breaks exact allowlist/read-only compatibility; more crash/idempotency/artifact-path complexity; no proven query need now. Rejected for Phase 5.0. |
+| **C — Hybrid: SQLite metadata/provenance + external large outputs** | Immutable metadata in SQLite, outputs external | Still requires schema version/migration, migration/rejection behavior, artifact path/crash/retention design; viable future evolution only with explicit ADR/migration after concrete history/query need. Deferred. |
+
+Also rejected: in-place store mutation/backup; overloading `aegis.experiment/v0.1`; embedded jq/mustache/script/patch permissiveness; transformed stdout+manifest in v1; persistent per-record trace in manifest/SQLite; trusted verification without recomputation; two-file atomicity claim. See ADR-0022/0023.
+
+## 15. ADR summary
+
+- **ADR-0022 (Accepted for design, Phase 5.0.1):** Declarative `aegis.experiment/v0.2` control definition, deterministic transformation semantics, content IDs/canonical JSON, stateless external derived artifacts (Option A), no SQLite schema/migration, refinement of ADR-0006, exact numeric policy, timestamp/framing/provenance requirements; implementation status tracked per phase (Phase 5.1 contract validation first).
+- **ADR-0023 (Architecture direction accepted; implementation-dependent contracts pending):** Self-contained canonical run manifest, versioned provenance/stream/hash domains, five-layer separation, manifest-last publication exit 31, independent verifier fixed ordering, comparison/first-divergence attribution, additive exits 27–31, no authenticity/detection diagnosis claims. Status remains Proposed pending implementation/verification in Phases 5.4–5.6.
+
+Implementation phases add generated/pinned golden vectors, runtime evidence, tests and closure reports before implementation-dependent decisions are marked Accepted.
+
+## 16. Test strategy
+
+Comprehensive matrix in [test-matrix.md](test-matrix.md): unit/integration/CLI/property/adversarial/golden levels; IDs `P5-CON`, `P5-TRN`, `P5-EVI`, `P5-PUB`, `P5-MAN`, `P5-VER`, `P5-CMP`, `P5-CLI/SEC`, performance. Covers deterministic repeated runs/different seeds, empty/one/large inputs, missing/null/nested/arrays, invalid JSON/definition, duplicate selection, conflicting preconditions, invalid targets, multi-transform ordering, resource limits, corrupt evidence, interrupted/publication failures, output collision, manifest corruption, independent verification, original immutability, legacy behavior, non-regular/oversize adversarial paths, property invariants and real measured benchmarks. Existing 243 tests preserved.
+
+## 17. Implementation roadmap
+
+Phases **5.1 contract/validation** → **5.2 deterministic engine/canonical writer** → **5.3 complete v1 primitives/limits/timestamps** → **5.4 run/manifests/publication** → **5.5 independent verify** → **5.6 compare/first-divergence** → **5.7 security hardening/benchmarks/docs/closure**. Each has explicit scope, non-goals, files, tests, security requirements, dependencies, acceptance and exit criteria in [implementation-plan.md](implementation-plan.md); no implementation starts without design approval and Phase 6 diagnosis/Sigma remains deferred.
+
+## 18. Risks and resolved Phase 5.0.1 decisions
+
+**Resolved decisions (approved for implementation):**
+1. **Option A stateless external artifacts approved:** SQLite remains exclusively the original evidence store; no schema change/experiment tables; definitions, derived output and manifests are external; validation/execution/verification/comparison never mutate original evidence; `experiment run` requires output+manifest files, no transformed stdout.
+2. **Experiment identity/version approved:** `aegis.experiment/v0.2`; v0.1 frozen; content-derived identity; `experiment_id = exp_` + 32 lowercase hex; no timestamps/paths/hostnames/usernames/locale/random values. Definitions use new `aegis.experiment.definition-hash.v1\0`/`aegis.experiment.id.v1\0` domains; existing hash contracts unchanged.
+3. **Numeric canonicalization approved:** exact integers `i64::MIN..=u64::MAX` (no integer→f64; out-of-range rejected); integer `-0`→`0`; non-integer lexical forms map to finite IEEE-754 binary64 with overflow/underflow rejection; integer/float values distinct; `-0.0` preserved; canonical bytes from pinned existing `serde_json 1.0.157`/`zmij 1.0.23` formatter; scoped custom strict parser avoids default `serde_json::Value` precision loss and no Cargo feature/dependency change.
+4. **Future `shift_timestamp` contract approved:** strict RFC 3339 with explicit offset; uppercase `T`/`Z`, years 0001–9999, seconds 00–59, fractional 0–9 digits, offset range validation, `-00:00` rejected; normalize to UTC; exact integer-nanosecond arithmetic (signed integer ms delta, no floats); one canonical output format preserving fractional digit width; invalid date/time/offset/precision and overflow fail explicitly. Not implemented in Phase 5.1.
+5. **Per-record provenance/framing requirements approved:** deterministic original record → ordered steps/applications → intermediate/final derived record relationship and first-divergence attribution; explicit payload/LF/CRLF/NONE/empty-line behavior for untouched/modified/duplicated/dropped/reordered records (details in `transformation-model.md`/`provenance-and-integrity.md`); implementation deferred to P5.2–P5.6.
+
+**Remaining risks/mitigations:** schema/contract drift from historical ADR-0006/Phase 0 drafts (documented refinement; v0.1 untouched); non-integer binary64 conversion loses decimal exactness by design (documented semantic policy + golden vectors; arbitrary decimal precision not claimed); timestamp parser/date arithmetic implementation complexity (strict subset, integer arithmetic, explicit errors); output amplification via duplicates (mandatory limits + incremental checks); temp/spool sensitive plaintext/crash residue (exclusive perms/cleanup/documentation, no secure erase claim); manifest-last crash window (uncommitted output/no false manifest, exit 31); no authenticity (AUDIT3-009 documented); re-execution verification cost (measured later, no invented perf claims).
+
+**Implementation-dependent items still pending/Proposed:** run-manifest serialization/verification/comparison implementation (ADR-0023, Phases 5.4–5.6), per-record trace representation, transformation execution/engine details (Phases 5.2–5.3), security hardening/benchmarks (Phase 5.7). These remain unimplemented and are not claimed as capabilities.
+
+## 19. Recommendation
+
+**GO — approved for incremental implementation starting with Phase 5.1.**
+
+The Phase 5.0.1 architecture decisions are closed and consistent with existing Phase 3/4 guarantees, no migration, no new production dependency and no unsafe code. Phase 5.1 may implement only the experiment-definition contract/validator; transform execution, fault injection, manifests, publication, verification and comparison remain deferred to later gated phases. ADR-0022 is accepted for the approved design; ADR-0023 remains Proposed for implementation-dependent provenance/verification/comparison contracts until implemented and verified. Do not claim fault injection exists until implementation phases complete.

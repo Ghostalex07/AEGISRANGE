@@ -1,0 +1,142 @@
+# Phase 5 — Execution Architecture
+
+**Status:** Phase 5.0 design only. No modules, commands or files described here are implemented. Normative behavior is in `experiment-contract.md`, `transformation-model.md` and `provenance-and-integrity.md`.
+
+## 1. Recommended model: stateless experiment artifacts over read-only evidence
+
+Phase 5 uses a stateless execution model consistent with Phase 4:
+
+```text
+existing SQLite evidence (read-only snapshot)
+        + experiment definition (JSON file)
+        + versioned transformation/canonicalization contracts
+                    |
+                    v
+        derived JSONL output file + canonical run manifest file
+                    |
+                    v
+   experiment verify / compare (read-only recomputation, no mutation)
+```
+
+- Original evidence remains only in `aegis.store/v1`; no new tables, columns, migrations or schema version changes.
+- Experiment definitions, derived output and run manifests are external files. The manifest is self-contained and embeds the canonical definition, so verification needs only the store, the manifest and (optionally) the external output file.
+- `experiment run`, `verify`, `compare` and `validate` never write SQLite. `run` writes only new derived output/manifest files through the publication protocol; `verify`/`compare` are read-only.
+- This is Option A (stateless) in `report.md` §14; Option C (hybrid SQLite metadata + external outputs) is deferred until a concrete history/query requirement justifies an explicit schema migration and ADR.
+
+## 2. Future module layout (P5.1+) and existing reuse
+
+Proposed additive modules; no generic plugin framework:
+
+| Module | Responsibility |
+|---|---|
+| `src/experiment_contract.rs` | `aegis.experiment/v0.2` schema/types, strict bounded parsing, static validation, canonical JSON encoder, `definition_hash`/`experiment_id` |
+| `src/transform.rs` | `aegis.transform.v1` execution: selection, JSON Pointer operations, canonical modified-record writer, record/frame sequencing, limits, per-step traces |
+| `src/experiment_manifest.rs` | `aegis.experiment.manifest.v1` body/full types, canonical codec, strict bounded parser, manifest hash/run ID, embedded definition verification |
+| `src/experiment.rs` | `experiment validate/run/verify/compare` orchestration, read-only snapshot reuse, recomputation and structured reports |
+| `src/publication.rs` (small reuse) | Existing exclusive temp/no-replace/manifest-last pair primitives adapted with generic error/exit mapping or callbacks; no new publication protocol |
+| `src/hashing.rs` (extend) | Add only Phase 5 versioned domains/functions listed in `provenance-and-integrity.md`; existing `aegis.raw.*`/`aegis.replay.*` bytes unchanged |
+| `src/cli.rs` (extend) | Add `experiment {validate,run,verify,compare}` subcommands, output/error/exit policy; existing commands unchanged |
+| `src/validation.rs` (extend) | Add exit constants 27–31 only; preserve existing 0, 2–26; no renumbering |
+
+Reuse strongly preferred over duplication:
+
+- `store::open_read_only_connection` + one read transaction (`BEGIN DEFERRED`/first SELECT) for a consistent historical snapshot; schema/orphan/metadata checks and legacy migration errors stay centralized.
+- `reconstruct::{verify_evidence_connection, emit_verified_connection, ...}` / public `ReplaySource` for ordered frames and semantic revalidation (`interpret_payload`, duplicate-key/depth/UTF-8 checks). Phase 5 code must live in-crate if using `pub(crate)` helpers.
+- `experiment_contract` should reuse existing unique-key JSON parsing boundary (`validation::parse_unique_json`-equivalent) and serde `deny_unknown_fields`; exact JSON Schema can be embedded like existing schemas.
+- `publication::{AtomicNewFile, ...}` create-new temp/no-replace rename/parent-sync/cleanup; extend only where needed for experiment error codes and manifest-last cleanup semantics. No overwrite/force flags.
+- Existing `cli` controlled `Write` output helpers and BrokenPipe/stdout failure policy; new commands report to stdout only after successful verification (except bounded error reports), never mix raw output bytes with status.
+
+### 2.1 Rust implementation considerations
+
+- **serde/serde_json:** keep existing `serde` derive + `#[serde(deny_unknown_fields)]` / strict schema validation and the existing duplicate-key-rejecting parse path; new types use explicit enums/newtypes and reject unknown operation variants/fields. No YAML/new serialization dependency. Reuse existing `jsonschema` only if it does not duplicate the typed validation path.
+- **Validation boundary:** input records still pass through `interpret_payload`/`ValidDocument`/unique-key/depth checks before transformation. Derived output is intentionally allowed to violate AEGIS schemas after declared corruption and must not be passed off as a `ValidDocument`; isolated transformed values are derived JSON, not validated evidence.
+- **Replay abstractions:** reuse `ReplaySource`/read-only frame helpers and `VerificationLevel`/eligibility rules; keep Phase 4 replay manifest codec separate from experiment manifest codec. Do not build a generic plugin/trait framework; use closed enums for the bounded v1 operation set.
+- **SQLite access:** reuse `open_read_only_connection`, one read transaction snapshot, existing metadata/orphan/schema checks; no DDL/pragmas that write, no new tables, no direct SQLite writes in Phase 5.
+- **BLAKE3 domains:** add only new `aegis.experiment.*.v1\0` domains in `src/hashing.rs`; reuse existing `SourceHasher`/`aegis.raw.source.v1` for input evidence hashes; preserve all existing domains/vectors and pin Phase 5 golden vectors.
+- **Errors and CLI:** typed `thiserror` errors with stable code/exit methods; add exit constants 27–31 in `validation.rs`; reuse controlled `Write`/BrokenPipe/stdout failure policy and deterministic text/JSON rendering; no panic/unwrap on data paths.
+- **Bounded input:** reuse metadata regular-file checks + `Read::take(limit+1)` patterns for definition/manifest/original inputs; enforce output limits incrementally; bounded JSON depth 127; no whole-stream buffering; spool/temp cleanup best-effort with documented crash residue.
+- **Unsafe/sync/dependencies:** retain `#![forbid(unsafe_code)]`, synchronous execution and no Tokio. No new production dependencies are proposed: existing `serde`, `serde_json`, `blake3`, `clap`, `thiserror`, `rustix`, `rusqlite` suffice. Seeded selection uses BLAKE3 ranking instead of a PRNG crate; strict timestamp parsing/arithmetic prefers a small std-only bounded implementation, and any proposed `time`-type dependency in P5.3 would require explicit MSRV/license/maintenance/security justification first. Test-only property tooling remains optional and must not affect the product build.
+
+## 3. Run pipeline (`aegis experiment run`)
+
+```mermaid
+flowchart TD
+    A["Read and validate definition<br/>bounded regular file"] -->|invalid| E27["Exit 27"]
+    A -->|valid| B["Compute definition_hash / experiment_id"]
+    B --> C["Open store read-only snapshot"]
+    C --> D{"Store/schema/orphans/metadata<br/>selected ingestion eligible?"}
+    D -->|"21/22/23/13/14/15"| EFail["Fail closed; no target published"]
+    D -->|yes| E["Stream verified original frames:<br/>input hash, counts, level"]
+    E --> F["Apply transformations in order<br/>bounded streaming/spooling"]
+    F -->|"target/type/order/limit failure 28"| EFail
+    F --> G["Write output temp; compute per-step hashes/counts"]
+    G --> H["Build manifest body + canonical bytes<br/>manifest_hash / run_id"]
+    H --> I["Write manifest temp; sync both temps"]
+    I --> J["Publish output no-replace, then manifest no-replace"]
+    J -->|"manifest publication failure"| K["Attempt output cleanup;<br/>report incomplete publication exit 31"]
+    J -->|success| L["Exit 0; optional status report"]
+```
+
+Key properties:
+
+1. **Pre-verify source evidence before writing any derived output.** Reuse Phase 4 eligibility and semantic revalidation. Invalid, corrupt, partial, failed, legacy-partial or unmigrated evidence fails with existing codes 13/14/15/21/22/23 and creates no targets.
+2. **No stdout mode for transformed runs.** `experiment run` requires new `--output FILE` and `--manifest FILE` targets. This removes the non-rollbackable stdout problem for derived experiments and makes the manifest commit marker mandatory. Output-only/stdout experiment runs are intentionally deferred; raw exact-byte replay remains available via `store replay`.
+3. **Both artifacts built and verified before publication.** Write output to exclusive hidden temp sibling in the output parent; compute output hash, byte/record/empty counts, step hashes; write canonical manifest to exclusive hidden temp sibling in the manifest parent; sync both; publish output no-replace, then manifest no-replace (manifest is commit marker). Manifest publication failure after output publish attempts cleanup of the just-published output and returns exit **31** `EXPERIMENT_PUBLICATION_INCOMPLETE`, reporting the uncommitted output path explicitly if cleanup fails. Parent-sync failure after manifest publish is reported as incomplete durable commit per existing Phase 4 policy; never claim success on failed sync.
+4. **No two-file atomicity claim.** A crash/kill between renames can leave output without manifest (uncommitted) and temp files behind; rerunning requires fresh target names or explicit operator cleanup. No existing file is overwritten, deleted or followed at final target paths.
+5. **Target failures clean up temps.** Definition/evidence/transformation failures remove unpublished temps best-effort and leave target paths unchanged.
+6. **No source file access.** The original dataset path is not read; only verified SQLite snapshot frames are used.
+
+### Streaming and ordered transformations
+
+The engine must keep memory bounded: at most one record payload (+ fixed buffers and bounded plan/step metadata) in memory. Ordered transformations that require global reordering/duplication and later passes may use an internal temporary spool artifact (exclusive create-new hidden file, same trusted directory policy, deleted on completion/failure best-effort). Spool files contain derived telemetry in plaintext and are **not** a commit marker; a crash may leave them and operators must treat them as sensitive residue. Implementations may avoid spooling for simpler plans but must not load the entire stream. Output limits are checked incrementally so duplicate amplification stops before crossing `max_output_bytes`/`max_output_records`/`max_output_record_bytes`.
+
+## 4. Verify pipeline (`aegis experiment verify`)
+
+1. Read manifest as bounded regular file (≤ **262 144 bytes**, `MAX_EXPERIMENT_MANIFEST_BYTES`; metadata regular check then open/opened-file check then `Read::take(limit+1)` as in Phase 4.1). Missing/unreadable/non-regular → exit 3; oversize/malformed/schema/unsupported contract/duplicate key/BOM/invalid UTF-8/unknown/missing field → exit **29**.
+2. Strict semantic parse of manifest; recompute canonical definition bytes and `definition_hash`/`experiment_id` from embedded definition; recompute canonical manifest body hash and `run_id`; compare (mismatch → exit **30**; keep canonical-format diagnostic separate).
+3. Open store read-only snapshot; verify store structure/orphans/metadata and the ingestion referenced by the definition; reject legacy unmigrated (21), missing (22), ineligible (23), corrupt/inconsistent (13/14/15). Recompute input hash/counts, verification level and state; compare against manifest fields.
+4. Re-execute transformations deterministically from the verified source and definition, verifying every step count/hash and the final output fields/hash. Never trust manifest summaries. Any mismatch → exit **30**.
+5. If `--output FILE` is supplied: require regular file, open read-only, stream compare actual bytes with recomputed derived output; report first differing 0-based offset, lengths, expected/actual hashes and bytes (or missing/added byte at offset). Mismatch → exit **30** with `OUTPUT_MISMATCH` detail. Verify never mutates store, manifest or output.
+6. Success exit 0; output text or JSON report structurally similar to `store verify-replay` (fields: verified, canonical_format, experiment_id, run_id, definition_hash, manifest_hash, ingestion binding/level, counts/hashes, steps summary, optional output comparison, issues). Failure reports preserve structured details.
+
+**Fixed first-mismatch order:** manifest read/parse/schema/contracts (3/29) → definition/self hashes/IDs and manifest/run IDs (30) → store/ingestion eligibility and frame/evidence validation (21/22/23/13/14/15) → recomputed input binding and step counts/hashes → final output fields/hash → optional external output byte comparison (30). Output comparison never runs unless the internal recomputation matches.
+
+## 5. Compare pipeline (`aegis experiment compare`)
+
+- Takes `<STORE> <MANIFEST> [--format text|json]`; verifies the manifest and store as in `verify` (without external output) before producing a comparison.
+- Recomputes original stream vs each cumulative step/final derived stream (bounded streaming/spooling), compares byte streams for first differing raw offset, and compares record/field structure/provenance for record-level differences; attributes each observed difference to the earliest transformation step/ID that introduced it. See `comparison-model.md`.
+- Comparison is observational: differences are successful comparison results (exit 0); invalid manifest/store/verification errors fail with existing codes 29/30/... Never outputs detection PASS/FAIL or diagnosis.
+
+## 6. CLI proposal
+
+```console
+aegis experiment validate <EXPERIMENT.json> [--format text|json]
+aegis experiment run <STORE> <EXPERIMENT.json> --output <FILE> --manifest <FILE> [--format text|json]
+aegis experiment verify <STORE> <MANIFEST.json> [--output <FILE>] [--format text|json]
+aegis experiment compare <STORE> <MANIFEST.json> [--format text|json]
+```
+
+- `inspect` is not a separate v1 command: `verify --format json` exposes the verified definition, step/hash summary and binding; `compare --format json` exposes differences. This avoids a command that would display untrusted manifest metadata without verification.
+- Reasons for adjustments to the suggested command shapes: file-based manifest verification avoids requiring a SQLite experiment catalog; `verify` takes a manifest path instead of an experiment ID because IDs are content-derived and manifests are portable; `run` requires output+manifest files to avoid partial stdout and make provenance mandatory.
+- Error output follows existing CLI convention: deterministic typed issue codes/messages; stdout only for reports/status as controlled by format; BrokenPipe on success preserves exit code; stdout write failures exit 3; stderr failure never masks exit code. No ANSI/color/locale-dependent output.
+
+## 7. Exit codes and shared error handling
+
+Existing codes 0, 2–26 are unchanged. Additive Phase 5 codes (to be added in P5.1 as constants):
+
+| Code | Meaning |
+|---:|---|
+| 27 | `EXPERIMENT_DEFINITION_INVALID` — invalid/unreadable-format definition, unsupported schema/transform contract, schema/limit/pointer/ID validation failure |
+| 28 | `TRANSFORMATION_FAILED` — target missing/existing, type mismatch, invalid order/permutation, timestamp invalid/overflow, output resource limit |
+| 29 | `EXPERIMENT_MANIFEST_INVALID` — malformed/oversized/unsupported/invalid manifest schema/embedded definition |
+| 30 | `EXPERIMENT_VERIFICATION_FAILED` — definition/manifest/run hash or ID mismatch, evidence/level mismatch, step/output mismatch, external output mismatch |
+| 31 | `EXPERIMENT_PUBLICATION_INCOMPLETE` — manifest-last failure after output publication (cleanup attempted; uncommitted output reported if it remains) |
+
+Shared conditions reuse existing codes: 3 I/O/output/usage-adjacent path errors, 2 CLI usage, 21 legacy migration required, 22 ingestion not found, 23 ingestion not eligible, 13/14/15 corrupt/inconsistent/checkpoint evidence, and 0/2 for CLI/stdout policy. `experiment compare` returns 0 for a completed comparison even when differences exist; failed verification returns 29/30/storage codes.
+
+## 8. Crash recovery, idempotence and no resume
+
+- No experiment progress is persisted; a run is atomic from the user's perspective only when manifest is published. Interrupted runs require rerun from scratch; same inputs/contract produce same bytes/hashes/IDs; existing target paths are refused so rerun uses new names.
+- No automatic deletion of a previous run's output/manifest on rerun.
+- No resumable transformation checkpointing in P5.1–P5.4; adding it would complicate ordering/provenance and is not needed.
+- A successful run never appends to or mutates the source store; after run/verify/compare, store bytes remain identical.

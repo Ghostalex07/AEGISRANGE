@@ -1,6 +1,6 @@
 # P4-8 — Hardening, Benchmarks and Phase 4 Closure Report
 
-**Status:** P4-8 completed. Hardening tests, real local benchmark measurements, documentation status updates and final validation completed. No schema/dependency/unsafe changes; Phase 5 features were not started.
+**Status:** P4-8 completed (historical snapshot). Hardening tests, real local benchmark measurements, documentation status updates and final validation completed. No schema/dependency/unsafe changes; Phase 5 features were not started. **Post-audit update:** Phase 4.1 remediation reports (P4.1.1–P4.1.3) fixed AUDIT4-001..006; see §5 below and [p4-1-1-report.md](p4-1-1-report.md), [p4-1-2-report.md](p4-1-2-report.md), [p4-1-3-report.md](p4-1-3-report.md). Current suite: 243 tests.
 
 ## 1. Hardening and remaining test coverage
 
@@ -76,3 +76,12 @@ Interpretation: memory stayed bounded by roughly the binary/runtime baseline plu
 - No SQLite schema/migration changes; no dependencies added; `#![forbid(unsafe_code)]` preserved; existing Phase 3 hash domains/contracts and all 170 pre-Phase-4 tests preserved.
 - Phase 4 P0/P1 test matrix cases covered across unit/integration tests, including publication failure injection, legacy/non-upgrade behavior, canonical golden vectors, locale/timezone/path determinism, huge malformed manifest rejection, read-only snapshot/nonmutation, streaming output comparison and resource bounds.
 - No external independent audit, fuzzing, formal verification, `cargo-audit`/`cargo-deny`/secret scan or Phase 5 feature is claimed or implemented. Accepted limitations remain: unkeyed BLAKE3 does not provide authenticity/AUDIT3-009; manifest-last is a commit marker not two-file atomicity; stdout cannot be rolled back; legacy evidence is internal-only; concurrent output modification is detected only by later verify-replay.
+
+## 5. Phase 4.1 audit remediation addendum
+
+The historical P4-8 validation above preceded the independent Phase 4 audit (`docs/audits/phase4-independent-audit.md`) and its overstated orphan/resource-bounds coverage claims. Phase 4.1 remediation supersedes those claims:
+
+- **P4.1.1 (AUDIT4-001/002):** `reconstruct`, `replay` and `verify-replay` now enforce shared read-only validation of all five child tables for orphan rows and of ingestion metadata (canonical dataset path, limits/config fingerprint, deterministic ingestion ID), returning `EVIDENCE_METADATA_INCONSISTENT` (14) with no output; `tests/phase4_1_integrity.rs` (4 tests) covers API/CLI behavior including migrated legacy non-upgrade. No schema migration.
+- **P4.1.2 (AUDIT4-003/004):** parsed/CLI manifest input is hard-capped at `MAX_MANIFEST_BYTES` = 65,536 bytes with bounded regular-file reads; `verify-replay --output` requires a regular file; `validate_schema_structure` enforces exact tables/indexes/autoindexes and normalized DDL equality, rejecting extra objects/altered DDL; `tests/phase4_1_hardening.rs` (3 tests) covers bounds, whitespace, non-regular paths and schema tampering.
+- **P4.1.3 (AUDIT4-005/006):** documentation/AGENTS consistency corrected (orphan validation, create-new temp semantics, read-only symlink scope, test counts/claims) and reproducible benchmark runner `scripts/benchmark_phase4.py` plus raw JSON results `docs/phase4/benchmark-results.json` committed with actual measurements in [p4-1-3-report.md](p4-1-3-report.md). Historical P4-8 benchmark numbers above remain single-run local historical measurements and were not rewritten.
+- **Current validation after remediation:** 243 tests locally (63 library unit, 11 CLI ingest, 6 CLI reconstruct, 9 CLI replay, 10 CLI store, 20 CLI validate, 9 CLI verify-replay, 8 hashing API, 22 ingest API, 4 Phase 4 hardening, 4 Phase 4.1 integrity, 3 Phase 4.1 hardening, 4 reconstruct API, 5 replay API, 10 replay manifest, 23 store API, 32 validation API), with fmt/clippy/release build gates and dedicated audit/re-audit reports. No SQLite schema migration/dependency/unsafe changes.

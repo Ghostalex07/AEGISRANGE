@@ -15,17 +15,18 @@ reconstruction or manifest. The manifest is therefore a **self-contained determi
 
 Consequences:
 
-- No SQLite schema migration, schema validation change, or orphan-check extension in Phase 4.
+- No SQLite schema migration or schema contract change in Phase 4. Read-only validation was extended in Phase 4.1 so `reconstruct`, `replay` and `verify-replay` enforce the same existing orphan/five-table, ingestion-metadata and exact schema-structure checks as `verify` (shared read-only helpers; exit 14/13, no writes or repair).
 - The explicit migration contract from Phase 3.2.1 (`STORE_MIGRATION_REQUIRED`, exit 21; explicit `store migrate`) remains intact and unchanged.
 - Existing evidence tables/hash contracts/schema version `aegis.store/v1` are not reinterpreted or modified.
 - Ledger/history of multiple replay runs is deferred; replay manifests are files that can be archived/bundled by the operator. If a future phase requires queryable replay history, it must introduce an explicit additive migration; a non-binding sketch is provided in §5.
 
 ## 2. Read-only access strategy
 
-Phase 4 read commands use a proposed `Store::open_read_only(path)` (implementation detail for Phase 4):
+Phase 4 read commands use `open_read_only_connection(path)` (`src/store.rs`):
 
 - SQLite open flag `SQLITE_OPEN_READ_ONLY` (and/or documented URI `mode=ro` approach; no network/file writes), `busy_timeout`, `foreign_keys=ON` read checks; do **not** execute `PRAGMA journal_mode=WAL` or schema DDL on this connection.
-- Validate `schema_meta`, core schema, source identity tables and migration state reading only. Legacy/unmigrated stores still return `STORE_MIGRATION_REQUIRED` (21) and require explicit `store migrate`; verify/inspect/replay never migrate.
+- Validate `schema_meta`, exact core schema objects/DDL, source identity tables and migration state reading only. Legacy/unmigrated stores still return `STORE_MIGRATION_REQUIRED` (21) and require explicit `store migrate`; verify/inspect/replay never migrate. Invalid/missing/extra schema objects or altered DDL fail closed before evidence reads.
+- Validate ingestion metadata (canonical dataset path, limits/config fingerprint, ingestion ID), all five child tables for orphan rows using `NOT EXISTS` independent of foreign-key pragma, ordered frame invariants, checkpoint and source identity before any output.
 - Start one read transaction (first `SELECT`) and keep it open for both pre-verification and emission/verification passes, so SQLite provides a consistent historical snapshot while other connections may write; no write locks are taken. (SQLite read transaction snapshot behavior: `sqlite.org/lang_transaction.html`.)
 - `store verify`/`inspect` existing behavior is not changed in Phase 4 except if a later hardening step chooses to migrate them to read-only open; this design proposes using read-only open for the new Phase 4 commands without altering existing CLI contracts.
 
@@ -58,12 +59,12 @@ No new indexes are required. Queries are read-only, parameterized and bounded to
 Manifest is a **canonical JSON file** (exact serialization and hashes in `replay-contract.md` §3–6), written only when `--manifest <FILE>` is requested after successful replay output. Phase 4.1 defines the combined public protocol as **manifest-last commit marker**, not two-file atomicity:
 
 - explicit user-selected output and manifest paths; both must be absent, distinct, non-symlink, and not resolve to the SQLite store or source dataset (physical identity checks where possible);
-- output and manifest temp files are created as exclusive no-follow siblings in their target parents (same filesystem for rename); both are fully written/verified/synced **before** either target is published;
+- output and manifest temp files are created exclusively via `OpenOptions::create_new` on hidden sibling names in their target parents (`O_CREAT|O_EXCL` on a new leaf; no explicit `O_NOFOLLOW` flag, though an exclusively created new leaf cannot be a pre-existing symlink; same filesystem for rename); both are fully written/verified/synced **before** either target is published;
 - publish output first with no-replace rename, then publish manifest with no-replace rename; manifest existence is the commit marker for a completed replay; if manifest publish fails after output publish, attempt to remove the just-published output (safe because it did not exist before) and report distinct `REPLAY_PUBLICATION_INCOMPLETE` (exit 26); if cleanup fails, report the uncommitted output path explicitly;
 - process termination between renames leaves output without manifest = uncommitted output; temp files may remain; never treat it as committed;
 - stdout+manifest: pre-verify all evidence; emit stdout bytes; write/publish manifest only after stdout completes; stdout failure/broken pipe means no manifest and exit 26 when manifest was requested (stdout cannot be rolled back); stdout only retains existing BrokenPipe policy;
 - manifest-only without output is not supported; `verify-replay` only reads/verifies manifests;
-- canonical manifest JSON uses strict UTF-8/no BOM/no whitespace/lexicographic keys/etc.; `manifest_hash` covers canonical body excluding `manifest_hash`/`replay_id`; `replay_id` derives from `manifest_hash`; no recursion and no timestamps/paths/host values.
+- canonical manifest JSON uses strict UTF-8/no BOM/no whitespace/lexicographic keys/etc.; parsed manifest input is hard-capped at 65,536 bytes (`MAX_MANIFEST_BYTES`) and must be a regular file for `verify-replay`; `manifest_hash` covers canonical body excluding `manifest_hash`/`replay_id`; `replay_id` derives from `manifest_hash`; no recursion and no timestamps/paths/host values.
 
 No database transaction spans output files; evidence snapshot consistency is provided by the SQLite read transaction. Single-file output publication is atomic via temp+no-replace rename; two-file publication is manifest-last commit marker with explicit incomplete/failure outcomes, not atomic two-file transaction.
 
@@ -113,7 +114,7 @@ Such a future migration would require: schema version/validation updates, `verif
 ## 7. Transaction boundaries and integrity invariants
 
 - Store reads: single read transaction snapshot for verify+emit; no writes; no repair.
-- File writes: temp-file lifecycle independent for `--output` and `--manifest`; output publish must succeed before manifest is written; manifest content reflects fully emitted/recomputed output hash and counts.
+- File writes: temp-file lifecycle independent for `--output` and `--manifest`; both temp files are completely built/verified/synced before either target is published. Output is published (no-replace) before manifest; the manifest content reflects the fully emitted/recomputed output hash and counts and is the commit marker.
 - No persisted replay state to become partially committed; crash/interruption leaves at most a temp file (cleanup best-effort) and no false manifest; re-run from scratch is safe/idempotent.
 - Existing evidence transaction/checkpoint/migration logic in `src/store.rs` untouched; no migration means no migration failure mode added.
 

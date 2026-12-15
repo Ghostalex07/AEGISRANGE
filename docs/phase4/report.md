@@ -1,6 +1,6 @@
 # Phase 4 — Deterministic Replay & Evidence Reconstruction (Phase 4.1 Refined Design)
 
-**Status:** **Implemented** (P4-0 through P4-8). ADR-0021 is **Accepted**. Implementation summary, hardening, actual benchmark measurements and validation status are recorded in [p4-8-report.md](p4-8-report.md). Historical design sections below are preserved; they describe the approved contract rather than the earlier pre-implementation baseline.
+**Status:** **Implemented** (P4-0 through P4-8, plus Phase 4.1 audit remediation P4.1.1–P4.1.3; re-audit recorded in `docs/audits/phase4-1-independent-reaudit.md`). ADR-0021 is **Accepted**. Implementation summary, hardening, actual benchmark measurements, audit remediation reports and validation status are recorded in [p4-8-report.md](p4-8-report.md) and [p4-1-1-report.md](p4-1-1-report.md)..[p4-1-3-report.md](p4-1-3-report.md). Historical design sections below are preserved; they describe the approved contract rather than the earlier pre-implementation baseline.
 
 **Date:** 2026-12-15
 
@@ -48,7 +48,7 @@ No SQLite schema changes, no persistent replay history, no replay resume. Replay
 
 - Ordinary files do not provide portable two-file atomicity. Chosen **Option A manifest-last commit marker** for combined `--output` + `--manifest`: both temp files built/verified/synced before publish; output published no-replace first, then manifest; manifest presence commits replay. Manifest publication failure after output publish → attempt cleanup of just-published output, exit **26 `REPLAY_PUBLICATION_INCOMPLETE`**, explicit uncommitted output report if cleanup fails. Crash between renames leaves output absent manifest = uncommitted.
 - stdout pre-verified before first byte; manifest written only after full stdout write/flush; broken pipe/failure with manifest → no manifest, exit 26 (non-pipe I/O 3); stdout cannot rollback.
-- Manifest-only mode unsupported; verify-replay never creates manifests. Existing files/symlinks/collisions/store/source paths refused; temp same-parent exclusive/no-follow + file sync + parent fsync attempt; no overwrite/delete of existing files.
+- Manifest-only mode unsupported; verify-replay never creates manifests. Existing publication targets/symlinks/collisions/store/source paths refused; temp same-parent exclusive create-new (`OpenOptions::create_new`, no explicit `O_NOFOLLOW`; new leaf cannot be pre-existing symlink) + file sync + parent fsync attempt; read-only inputs may follow symlinks and are never mutated; no overwrite/delete of existing files.
 
 ### 4.3 Legacy trust and verification levels
 
@@ -74,8 +74,8 @@ Recovery/replay/future semantic replay/future transformed replay defined consist
 | Two-file publication misconception | Manifest-last commit marker + exit 26/cleanup/uncommitted reporting; explicitly no two-file atomicity |
 | Legacy trust inflation | Distinct verification_level preserved in manifest; verify rejects cross-level claims; null source fields legacy |
 | Corrupt evidence output | Pre-verification pass before first byte; per-frame rechecks; single SQLite read snapshot; no repair |
-| Destination overwrite/symlink | Exclusive no-follow temp siblings; no-replace rename; existing/symlink/collision refusal; no force |
-| Resource exhaustion | Streaming merge, O(largest record + buffers), strict manifest size/schema, no floats/arrays bloat |
+| Destination overwrite/symlink | Exclusive create-new temp siblings (`OpenOptions::create_new`, `O_CREAT|O_EXCL`; no explicit `O_NOFOLLOW`, new leaf cannot be pre-existing symlink); no-replace rename; existing publication targets/symlink/collision refusal; no force; read-only inputs may follow symlinks and are never mutated |
+| Resource exhaustion | Streaming merge, O(largest record + buffers), hard manifest input cap `MAX_MANIFEST_BYTES` = 65,536 bytes with bounded regular-file read, strict schema/parser, no floats/arrays bloat (P4.1.2) |
 | Hidden nondeterminism | Deterministic field order/encodings; no timestamps/paths/host/env values |
 
 ## 7. Acceptance criteria
@@ -95,5 +95,5 @@ Recovery/replay/future semantic replay/future transformed replay defined consist
 **P4-8 implementation closure:** all planned P4-0..P4-8 work is implemented and validated:
 - Exact reconstruction (`store reconstruct`), deterministic exact-byte replay with semantic revalidation and canonical manifest (`store replay`), manifest-last combined publication (exit 26 on incomplete publication), and independent verification (`store verify-replay`, text/JSON, streaming first-difference output comparison).
 - Verification levels `modern_source_verified` and `legacy_migrated_internal_only` preserved; legacy evidence is never upgraded; partial/failed/legacy-partial/unmigrated/corrupt cases fail closed without output; all operations read SQLite read-only and never repair evidence.
-- Existing 170 tests preserved; final local suite has 236 tests. No SQLite schema/migration, dependency addition or unsafe code. ADR-0021 is Accepted.
+- Existing 170 tests preserved; final local suite has 243 tests after Phase 4.1 hardening/remediation (236 at P4-8 closure). No SQLite schema/migration, dependency addition or unsafe code. ADR-0021 is Accepted.
 - Actual release-binary benchmarks (environment, workloads, timings/RSS, hashes/replay IDs) and accepted limitations (no cryptographic authenticity/AUDIT3-009, manifest-last not two-file atomicity, stdout cannot be rolled back, no fault injection/detection execution, no external audit/fuzzing) are in [p4-8-report.md](p4-8-report.md).

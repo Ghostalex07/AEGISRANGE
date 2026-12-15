@@ -1,6 +1,6 @@
 # Phase 4 — Research Notes and Differentiation
 
-**Status:** design research (accessed 2026-12-15 unless noted) with Phase 4 implementation benchmark closure; see [p4-8-report.md](p4-8-report.md) for measured Linux/rustc environment, workloads, timings/RSS and manifest hashes. This is focused engineering research, not a systematic literature review.
+**Status:** design research (accessed 2026-12-15 unless noted) with Phase 4 implementation benchmark closure; see [p4-8-report.md](p4-8-report.md) for measured Linux/rustc environment, workloads, timings/RSS and hashes, and [p4-1-3-report.md](p4-1-3-report.md) plus `scripts/benchmark_phase4.py`/`benchmark-results.json` for the committed reproducible benchmark runner and raw results. This is focused engineering research, not a systematic literature review.
 
 ## 1. External references consulted
 

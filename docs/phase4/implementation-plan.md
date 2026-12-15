@@ -1,6 +1,6 @@
 # Phase 4 — Implementation Plan (Phase 4.1 Refinement)
 
-**Status:** implemented (P4-0..P4-8 complete); final validation/benchmarks and limitations are recorded in [p4-8-report.md](p4-8-report.md). Steps remained TDD and independently reviewable; no SQLite schema change or migration was made. Historical plan text is preserved below.
+**Status:** implemented (P4-0..P4-8 and P4.1.1–P4.1.3 audit remediation complete); final validation/benchmarks and limitations are recorded in [p4-8-report.md](p4-8-report.md) and the Phase 4.1 reports. Steps remained TDD and independently reviewable; no SQLite schema migration, schema contract change, dependency addition or unsafe code was made. Historical plan text is preserved below; "proposed" wording in step descriptions refers to the plan at design time.
 
 ## P4-0 — Baseline, contracts and test fixtures (no production code)
 

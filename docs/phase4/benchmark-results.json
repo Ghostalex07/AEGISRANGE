@@ -1,0 +1,414 @@
+{
+  "schema": "aegis.phase4.benchmark.v1",
+  "date_utc": "2026-12-15T15:00:37.784424+00:00",
+  "method": "single invocation per operation via /usr/bin/time -f '%e %U %S %M'",
+  "environment": {
+    "platform": "Linux-6.8.0-155-generic-x86_64-with-glibc2.39",
+    "kernel": "6.8.0-155-generic",
+    "architecture": "x86_64",
+    "cpu_model": "AMD Ryzen 5 PRO 5675U with Radeon Graphics",
+    "cpu_count_affinity": 12,
+    "rustc": "rustc 1.91.1 (ed61e7d7e 2025-11-07)",
+    "git_head": "80a922ff10f9569cb938094adaa783d09e1ebfe8",
+    "binary": "target/release/aegis",
+    "binary_sha256": "607e9159ae399db978f99e697652ddb599ad7d0b03d41ad7ab6c6ae3178e052b"
+  },
+  "commands": {
+    "build": "cargo build --release --locked",
+    "runner": "python3 scripts/benchmark_phase4.py --output docs/phase4/benchmark-results.json",
+    "workloads": {
+      "empty": "0 bytes",
+      "one_record": "b'{\"a\":1}\\n'",
+      "1000_records": "1000 lines of '{\"a\":<index>,\"b\":2}\\n', index 0..999",
+      "100000_records": "100000 lines of '{\"a\":<index>,\"b\":2}\\n', index 0..99999",
+      "max_record_1MiB": "one 1,048,000-byte JSON payload '{\"pad\":\"aaa...\"}' + LF",
+      "crlf_heavy_1000": "1000 CRLF lines; every third line is empty, otherwise '{\"a\":<index>}\\r\\n'",
+      "legacy_1000": "1000_records dataset, modern ingest, source tables dropped then explicit `store migrate`"
+    }
+  },
+  "workloads": [
+    {
+      "name": "empty",
+      "input_bytes": 0,
+      "dataset_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "ingestion_id": "ing_a63bf18ff579ffc1dc33baadd144c330",
+      "measurements": {
+        "init": {
+          "wall_s": 0.01,
+          "user_s": 0.0,
+          "sys_s": 0.0,
+          "maxrss_kb": 6656
+        },
+        "ingest": {
+          "wall_s": 0.01,
+          "user_s": 0.0,
+          "sys_s": 0.0,
+          "maxrss_kb": 7040
+        },
+        "migrate": null,
+        "replay_with_manifest": {
+          "wall_s": 0.01,
+          "user_s": 0.0,
+          "sys_s": 0.0,
+          "maxrss_kb": 6912
+        },
+        "reconstruct": {
+          "wall_s": 0.0,
+          "user_s": 0.0,
+          "sys_s": 0.0,
+          "maxrss_kb": 6656
+        },
+        "verify_replay_with_output": {
+          "wall_s": 0.0,
+          "user_s": 0.0,
+          "sys_s": 0.0,
+          "maxrss_kb": 6784
+        }
+      },
+      "manifest": {
+        "byte_count": 0,
+        "empty_line_count": 0,
+        "record_count": 0,
+        "ingestion_state": "complete",
+        "verification_level": "modern_source_verified",
+        "source_contract": "aegis.source.v1",
+        "full_source_hash": "blake3:9bc5786756ebf2a62f79ce7da1962407bc446f45826f5a9ce6decbc6508b2bcb",
+        "input_evidence_hash": "blake3:9bc5786756ebf2a62f79ce7da1962407bc446f45826f5a9ce6decbc6508b2bcb",
+        "output_stream_hash": "blake3:9bc5786756ebf2a62f79ce7da1962407bc446f45826f5a9ce6decbc6508b2bcb",
+        "manifest_hash": "blake3:96817620763d8c354855cbe62b43758e2a0c1da0c303ba002cbe44f455957b83",
+        "replay_id": "rep_4209333ec0bc82b014f0a865cf179a68",
+        "manifest_bytes": 849,
+        "canonical_format": true
+      }
+    },
+    {
+      "name": "one_record",
+      "input_bytes": 8,
+      "dataset_sha256": "e346432021b04179518d9614f3560ccd71354a4ee101ddcb893d6959a9d6301c",
+      "ingestion_id": "ing_a63bf18ff579ffc1dc33baadd144c330",
+      "measurements": {
+        "init": {
+          "wall_s": 0.01,
+          "user_s": 0.0,
+          "sys_s": 0.0,
+          "maxrss_kb": 6528
+        },
+        "ingest": {
+          "wall_s": 0.01,
+          "user_s": 0.0,
+          "sys_s": 0.0,
+          "maxrss_kb": 6912
+        },
+        "migrate": null,
+        "replay_with_manifest": {
+          "wall_s": 0.01,
+          "user_s": 0.0,
+          "sys_s": 0.0,
+          "maxrss_kb": 6784
+        },
+        "reconstruct": {
+          "wall_s": 0.0,
+          "user_s": 0.0,
+          "sys_s": 0.0,
+          "maxrss_kb": 6912
+        },
+        "verify_replay_with_output": {
+          "wall_s": 0.0,
+          "user_s": 0.0,
+          "sys_s": 0.0,
+          "maxrss_kb": 6912
+        }
+      },
+      "manifest": {
+        "byte_count": 8,
+        "empty_line_count": 0,
+        "record_count": 1,
+        "ingestion_state": "complete",
+        "verification_level": "modern_source_verified",
+        "source_contract": "aegis.source.v1",
+        "full_source_hash": "blake3:96811d9e03f823224452e2c98df66fbb94f7fb352e1d860969651751106f4594",
+        "input_evidence_hash": "blake3:96811d9e03f823224452e2c98df66fbb94f7fb352e1d860969651751106f4594",
+        "output_stream_hash": "blake3:96811d9e03f823224452e2c98df66fbb94f7fb352e1d860969651751106f4594",
+        "manifest_hash": "blake3:6b6ebb462a571ae0ee393ed514367e61c704d7a7f9333f30aca55a92c03861c2",
+        "replay_id": "rep_42853b55fbe5ac8251269bbbfee112d1",
+        "manifest_bytes": 849,
+        "canonical_format": true
+      }
+    },
+    {
+      "name": "1000_records",
+      "input_bytes": 15890,
+      "dataset_sha256": "2a23a613483050ec0ce30461ed924adb0890f3ef4a64cf4b63feaea17a112f9d",
+      "ingestion_id": "ing_a63bf18ff579ffc1dc33baadd144c330",
+      "measurements": {
+        "init": {
+          "wall_s": 0.01,
+          "user_s": 0.0,
+          "sys_s": 0.0,
+          "maxrss_kb": 6656
+        },
+        "ingest": {
+          "wall_s": 0.03,
+          "user_s": 0.01,
+          "sys_s": 0.0,
+          "maxrss_kb": 7168
+        },
+        "migrate": null,
+        "replay_with_manifest": {
+          "wall_s": 0.01,
+          "user_s": 0.0,
+          "sys_s": 0.0,
+          "maxrss_kb": 6784
+        },
+        "reconstruct": {
+          "wall_s": 0.01,
+          "user_s": 0.0,
+          "sys_s": 0.0,
+          "maxrss_kb": 7040
+        },
+        "verify_replay_with_output": {
+          "wall_s": 0.01,
+          "user_s": 0.0,
+          "sys_s": 0.0,
+          "maxrss_kb": 6784
+        }
+      },
+      "manifest": {
+        "byte_count": 15890,
+        "empty_line_count": 0,
+        "record_count": 1000,
+        "ingestion_state": "complete",
+        "verification_level": "modern_source_verified",
+        "source_contract": "aegis.source.v1",
+        "full_source_hash": "blake3:14b152fc6f17b258045057b504a001428bc94d2cf6c5ce75be8d7dedab638aae",
+        "input_evidence_hash": "blake3:14b152fc6f17b258045057b504a001428bc94d2cf6c5ce75be8d7dedab638aae",
+        "output_stream_hash": "blake3:14b152fc6f17b258045057b504a001428bc94d2cf6c5ce75be8d7dedab638aae",
+        "manifest_hash": "blake3:7c941ccf2afe040a10bdade6c51aa3e178154312ccb9587d11f2c9ed53a6c0a7",
+        "replay_id": "rep_f8a05ce68cd3e761399ba2321b2c9a0f",
+        "manifest_bytes": 856,
+        "canonical_format": true
+      }
+    },
+    {
+      "name": "100000_records",
+      "input_bytes": 1788890,
+      "dataset_sha256": "f2c4f0d7c044a4a716b590bcc6c69b3612a1c28ddb1a5affd7e1f1b5005692bc",
+      "ingestion_id": "ing_a63bf18ff579ffc1dc33baadd144c330",
+      "measurements": {
+        "init": {
+          "wall_s": 0.01,
+          "user_s": 0.0,
+          "sys_s": 0.0,
+          "maxrss_kb": 6656
+        },
+        "ingest": {
+          "wall_s": 2.78,
+          "user_s": 1.85,
+          "sys_s": 0.12,
+          "maxrss_kb": 8960
+        },
+        "migrate": null,
+        "replay_with_manifest": {
+          "wall_s": 0.66,
+          "user_s": 0.44,
+          "sys_s": 0.21,
+          "maxrss_kb": 8704
+        },
+        "reconstruct": {
+          "wall_s": 0.62,
+          "user_s": 0.39,
+          "sys_s": 0.21,
+          "maxrss_kb": 8576
+        },
+        "verify_replay_with_output": {
+          "wall_s": 0.81,
+          "user_s": 0.74,
+          "sys_s": 0.06,
+          "maxrss_kb": 8704
+        }
+      },
+      "manifest": {
+        "byte_count": 1788890,
+        "empty_line_count": 0,
+        "record_count": 100000,
+        "ingestion_state": "complete",
+        "verification_level": "modern_source_verified",
+        "source_contract": "aegis.source.v1",
+        "full_source_hash": "blake3:420e7a3a7d907b06fd720f1eaefc32cdc36525d08d672056f264ae49056922da",
+        "input_evidence_hash": "blake3:420e7a3a7d907b06fd720f1eaefc32cdc36525d08d672056f264ae49056922da",
+        "output_stream_hash": "blake3:420e7a3a7d907b06fd720f1eaefc32cdc36525d08d672056f264ae49056922da",
+        "manifest_hash": "blake3:53c9b4268d88ff4cf3dff1c420701b56fcf9b53655419ef950d4fe95aeae21dc",
+        "replay_id": "rep_d34b9dd5d546fb535f88ff274ae4eb3e",
+        "manifest_bytes": 860,
+        "canonical_format": true
+      }
+    },
+    {
+      "name": "max_record_1MiB",
+      "input_bytes": 1048001,
+      "dataset_sha256": "ee3d2c0ff9dd6ef4d17c137d337ede2ec33702e79d3bf728542df2d3d62c677c",
+      "ingestion_id": "ing_a63bf18ff579ffc1dc33baadd144c330",
+      "measurements": {
+        "init": {
+          "wall_s": 0.02,
+          "user_s": 0.0,
+          "sys_s": 0.0,
+          "maxrss_kb": 6528
+        },
+        "ingest": {
+          "wall_s": 0.02,
+          "user_s": 0.0,
+          "sys_s": 0.01,
+          "maxrss_kb": 11904
+        },
+        "migrate": null,
+        "replay_with_manifest": {
+          "wall_s": 0.02,
+          "user_s": 0.0,
+          "sys_s": 0.0,
+          "maxrss_kb": 12928
+        },
+        "reconstruct": {
+          "wall_s": 0.01,
+          "user_s": 0.0,
+          "sys_s": 0.01,
+          "maxrss_kb": 12844
+        },
+        "verify_replay_with_output": {
+          "wall_s": 0.02,
+          "user_s": 0.0,
+          "sys_s": 0.01,
+          "maxrss_kb": 12676
+        }
+      },
+      "manifest": {
+        "byte_count": 1048001,
+        "empty_line_count": 0,
+        "record_count": 1,
+        "ingestion_state": "complete",
+        "verification_level": "modern_source_verified",
+        "source_contract": "aegis.source.v1",
+        "full_source_hash": "blake3:e5ec9fc1ec2ce658a89593efe0d984148b780d731e289cc672dd0075e458ade1",
+        "input_evidence_hash": "blake3:e5ec9fc1ec2ce658a89593efe0d984148b780d731e289cc672dd0075e458ade1",
+        "output_stream_hash": "blake3:e5ec9fc1ec2ce658a89593efe0d984148b780d731e289cc672dd0075e458ade1",
+        "manifest_hash": "blake3:9473dfb984cef6b3b8b9cf765648b7e01e207765c8557f27465e9e1c2bbe01dc",
+        "replay_id": "rep_cc4ab15dfe3915f6f894acdce4e0a349",
+        "manifest_bytes": 855,
+        "canonical_format": true
+      }
+    },
+    {
+      "name": "crlf_heavy_1000",
+      "input_bytes": 7922,
+      "dataset_sha256": "cb5962e07c66688942f5d2a92c62e07ef0ff1e10c070299319d22b868a0c001e",
+      "ingestion_id": "ing_a63bf18ff579ffc1dc33baadd144c330",
+      "measurements": {
+        "init": {
+          "wall_s": 0.01,
+          "user_s": 0.0,
+          "sys_s": 0.0,
+          "maxrss_kb": 6784
+        },
+        "ingest": {
+          "wall_s": 0.03,
+          "user_s": 0.01,
+          "sys_s": 0.0,
+          "maxrss_kb": 7296
+        },
+        "migrate": null,
+        "replay_with_manifest": {
+          "wall_s": 0.01,
+          "user_s": 0.0,
+          "sys_s": 0.0,
+          "maxrss_kb": 6656
+        },
+        "reconstruct": {
+          "wall_s": 0.01,
+          "user_s": 0.0,
+          "sys_s": 0.0,
+          "maxrss_kb": 6912
+        },
+        "verify_replay_with_output": {
+          "wall_s": 0.0,
+          "user_s": 0.0,
+          "sys_s": 0.0,
+          "maxrss_kb": 6784
+        }
+      },
+      "manifest": {
+        "byte_count": 7922,
+        "empty_line_count": 334,
+        "record_count": 666,
+        "ingestion_state": "complete",
+        "verification_level": "modern_source_verified",
+        "source_contract": "aegis.source.v1",
+        "full_source_hash": "blake3:9c549696f392eed00686bba8b59f0942c94f365f48b130ca31027a5a18f79503",
+        "input_evidence_hash": "blake3:9c549696f392eed00686bba8b59f0942c94f365f48b130ca31027a5a18f79503",
+        "output_stream_hash": "blake3:9c549696f392eed00686bba8b59f0942c94f365f48b130ca31027a5a18f79503",
+        "manifest_hash": "blake3:1375cfa9a4b140de557b60ae10c7917d918189f880772d269e7b0f42bc17289f",
+        "replay_id": "rep_89276cea3f55d99b19a93323fff3fc69",
+        "manifest_bytes": 856,
+        "canonical_format": true
+      }
+    },
+    {
+      "name": "legacy_1000",
+      "input_bytes": 15890,
+      "dataset_sha256": "2a23a613483050ec0ce30461ed924adb0890f3ef4a64cf4b63feaea17a112f9d",
+      "ingestion_id": "ing_a63bf18ff579ffc1dc33baadd144c330",
+      "measurements": {
+        "init": {
+          "wall_s": 0.01,
+          "user_s": 0.0,
+          "sys_s": 0.0,
+          "maxrss_kb": 6656
+        },
+        "ingest": {
+          "wall_s": 0.04,
+          "user_s": 0.02,
+          "sys_s": 0.0,
+          "maxrss_kb": 7424
+        },
+        "migrate": {
+          "wall_s": 0.0,
+          "user_s": 0.0,
+          "sys_s": 0.0,
+          "maxrss_kb": 6784
+        },
+        "replay_with_manifest": {
+          "wall_s": 0.01,
+          "user_s": 0.0,
+          "sys_s": 0.0,
+          "maxrss_kb": 7040
+        },
+        "reconstruct": {
+          "wall_s": 0.01,
+          "user_s": 0.0,
+          "sys_s": 0.0,
+          "maxrss_kb": 6912
+        },
+        "verify_replay_with_output": {
+          "wall_s": 0.01,
+          "user_s": 0.0,
+          "sys_s": 0.0,
+          "maxrss_kb": 7040
+        }
+      },
+      "manifest": {
+        "byte_count": 15890,
+        "empty_line_count": 0,
+        "record_count": 1000,
+        "ingestion_state": "complete",
+        "verification_level": "legacy_migrated_internal_only",
+        "source_contract": null,
+        "full_source_hash": null,
+        "input_evidence_hash": "blake3:14b152fc6f17b258045057b504a001428bc94d2cf6c5ce75be8d7dedab638aae",
+        "output_stream_hash": "blake3:14b152fc6f17b258045057b504a001428bc94d2cf6c5ce75be8d7dedab638aae",
+        "manifest_hash": "blake3:702a263f144c0e596037e071f66390a3730427e81aaa68c041b77d1afe3fe6ee",
+        "replay_id": "rep_a0b8e8130de2e55ecb56cdc3279bc06c",
+        "manifest_bytes": 781,
+        "canonical_format": true
+      }
+    }
+  ]
+}

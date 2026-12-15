@@ -1,6 +1,6 @@
 # Phase 4 — Test Plan Matrix (Phase 4.1 Refinement)
 
-**Status:** implemented and passing in P4-8 (local `cargo test --locked`: 236 tests total, preserving all 170 prior tests). Phase 4 tests live in `tests/reconstruct_api.rs`, `tests/replay_api.rs`, `tests/replay_manifest.rs`, `tests/cli_reconstruct.rs`, `tests/cli_replay.rs`, `tests/cli_verify_replay.rs`, `tests/phase4_hardening.rs`, module unit tests in `src/reconstruct.rs`, `src/replay_manifest.rs`, `src/replay.rs`, and publication failure-injection unit tests in `src/publication.rs`. P0/P1 matrix items covering reconstruction/framing, canonical golden vectors, semantic/verify-replay mismatches, snapshot concurrency, publication failure injection/cleanup/crash-between-renames, stdout/broken-pipe policy, read-only nonmutation, malformed/huge manifest and resource/path safety are covered; actual benchmark environment/results are in [p4-8-report.md](p4-8-report.md). Original priority labels are preserved below.
+**Status:** implemented and passing after Phase 4.1 hardening (local `cargo test --locked`: 243 tests total, preserving all 170 pre-Phase-4 tests). Phase 4 tests live in `tests/reconstruct_api.rs`, `tests/replay_api.rs`, `tests/replay_manifest.rs`, `tests/cli_reconstruct.rs`, `tests/cli_replay.rs`, `tests/cli_verify_replay.rs`, `tests/phase4_hardening.rs`, `tests/phase4_1_integrity.rs`, `tests/phase4_1_hardening.rs`, module unit tests in `src/reconstruct.rs`, `src/replay_manifest.rs`, `src/replay.rs`, and publication failure-injection unit tests in `src/publication.rs`. P0/P1 matrix items covering reconstruction/framing, canonical golden vectors, semantic/verify-replay mismatches, snapshot concurrency, publication failure injection/cleanup/crash-between-renames, stdout/broken-pipe policy, read-only nonmutation, malformed/huge manifest, bounded input, non-regular paths, orphan/metadata validation, strict schema structure and resource/path safety are covered; actual benchmark environment/results are in [p4-8-report.md](p4-8-report.md), and reproducible benchmark results are in [p4-1-3-report.md](p4-1-3-report.md)/`benchmark-results.json`. Original priority labels are preserved below.
 
 ## 1. Reconstruction (unit/API)
 
@@ -55,7 +55,7 @@
 
 | ID | Scenario | Expected | Priority |
 |---|---|---|---|
-| P4-PUB-001 | Output-only success | Temp sibling exclusive/no-follow; sync; no-replace publish; target exact; no temp residue | P0 |
+| P4-PUB-001 | Output-only success | Temp sibling exclusive create-new (`O_CREAT|O_EXCL`; no explicit `O_NOFOLLOW`, new leaf cannot be pre-existing symlink); sync; no-replace publish; target exact; no temp residue | P0 |
 | P4-PUB-002 | Output+manifest success | Both temps built/verified/synced before publish; output then manifest; manifest commit marker; exact canonical manifest | P0 |
 | P4-PUB-003 | Existing output file / existing manifest file | Refuse exit 3; existing files unchanged | P0 |
 | P4-PUB-004 | Output/manifest same path or physical collision | Refuse before writes; exit 3 | P0 |

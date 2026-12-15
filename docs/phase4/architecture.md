@@ -32,15 +32,15 @@ flowchart LR
     CLI --> VER --> CAN
 ```
 
-## 3. Modules and responsibilities (proposed)
+## 3. Modules and responsibilities (implemented)
 
-| Module (proposed) | Responsibility |
+| Module (implemented) | Responsibility |
 |---|---|
 | `src/store.rs` (extend) | Read-only connection/snapshot (`SQLITE_OPEN_READ_ONLY`, no WAL/DDL writes), ingestion lookup, ordered frame iterators over `records`/`empty_lines`, reuse `VerifyReport`/issues. No schema change. |
 | `src/reconstruct.rs` (new) | Eligibility/verification levels, frame invariant validation, streaming reconstruction, per-frame hash rechecks, prefix/source hash accumulation, first-mismatch errors. |
 | `src/replay.rs` (new) | Replay contract/config constants, `ReplayRecord`/`ReplaySource`, semantic revalidation via `interpret_payload`, exact-byte replay, manifest body construction, deterministic field derivation. |
 | `src/replay_manifest.rs` (new, or section of `replay.rs`) | Canonical JSON encoder/parser, strict schema/field validation, canonical body bytes, `manifest_hash`/`replay_id` derivation, semantic vs canonical-byte validation. |
-| `src/publication.rs` (new) | Exclusive temp-file creation, no-follow/no-replace publication, sync semantics, path collision/store/source identity checks, manifest-last commit-marker protocol and exit-26 incomplete-publication reporting. |
+| `src/publication.rs` (new) | Exclusive create-new temp files, no-replace publication, sync semantics, path collision/store/source identity checks, manifest-last commit-marker protocol and exit-26 incomplete-publication reporting. |
 | `src/hashing.rs` (extend) | New versioned replay domains only; existing Phase 3 domains/values unchanged. |
 | `src/cli.rs` (extend) | Three store commands, raw-byte stdout policy, publication outcomes/exit codes, structured verify-replay outputs. |
 
@@ -48,7 +48,7 @@ No generic plugin framework; future phases can consume the small `ReplaySource` 
 
 ## 4. Evidence snapshot and frame access
 
-Read commands use proposed `Store::open_read_only` (`SQLITE_OPEN_READ_ONLY`, `busy_timeout`, `foreign_keys=ON` for read validation; never `journal_mode=WAL`/DDL). Legacy/unmigrated stores still return `STORE_MIGRATION_REQUIRED` (21) without writes; explicit `store migrate` unchanged.
+Read commands use `open_read_only_connection` in `src/store.rs` (`SQLITE_OPEN_READ_ONLY`, `busy_timeout`, `foreign_keys=ON` for read validation; never `journal_mode=WAL`/DDL); Phase 4.1 also runs shared orphan/metadata/exact-schema validation through this read-only connection. Legacy/unmigrated stores still return `STORE_MIGRATION_REQUIRED` (21) without writes; explicit `store migrate` unchanged.
 
 One SQLite read transaction (`BEGIN DEFERRED`, started by first SELECT) is held across pre-verification and emission/verification passes; SQLite read transactions see a historic snapshot while other connections write (https://www.sqlite.org/lang_transaction.html). No write locks. Two prepared queries ordered by `payload_start` over `records` and `empty_lines` are merged as a streaming iterator; each record BLOB is read one row at a time (O(largest record + fixed buffer) memory), not O(N).
 
@@ -113,7 +113,7 @@ Ordinary filesystems do not provide a portable atomic transaction across two ind
 
 | Mode | Protocol |
 |---|---|
-| Output only (`--output`) | Validate targets absent/distinct/no symlink/store/source collision. Stream to exclusive no-follow sibling temp; verify hashes/counts; `sync_all` temp; publish with no-replace rename; attempt parent-dir fsync; success only after publish. |
+| Output only (`--output`) | Validate targets absent/distinct/no symlink/store/source collision. Stream to exclusive create-new sibling temp (`O_CREAT|O_EXCL`; no explicit `O_NOFOLLOW`, new leaf cannot be pre-existing symlink); verify hashes/counts; `sync_all` temp; publish with no-replace rename; attempt parent-dir fsync; success only after publish. |
 | Output + manifest | Validate/reconcile both target paths (distinct, absent, no symlink/collision). Build and verify **both** temp files completely (output bytes/hashes, canonical manifest bytes/hashes) before publishing either; sync both temp files. Publish output temp (no-replace), then publish manifest temp (no-replace). **Manifest is commit marker.** If manifest publish fails after output publish: attempt to remove the just-published output (safe only because no-replace proved it absent before we created it); return distinct exit **26** `REPLAY_PUBLICATION_INCOMPLETE`; if removal fails, report the uncommitted output path explicitly (identifiable by absent manifest). A process killed between renames leaves output without manifest = uncommitted; temp files may remain; no false manifest. |
 | Manifest only | **Not supported** without replay output: `store replay` always emits replay bytes (stdout or `--output`); `--manifest` is a sidecar/commit marker. |
 | stdout only | Complete pre-verification before first byte; stream bounded buffer; diagnostics/errors stderr; BrokenPipe follows existing CLI policy (0) with no manifest. |
@@ -124,7 +124,7 @@ Ordinary filesystems do not provide a portable atomic transaction across two ind
 | Failure during manifest publish after output publish | Manifest absent; attempt output cleanup; exit 26; explicit uncommitted-output reporting. |
 | Directory fsync failure | Report I/O publication error (3); if after output publish in combined mode, treat as incomplete publication (26) with explicit status; never claim durable commit on failed sync. |
 
-All temp files are created exclusively with no-follow semantics in the target's parent directory (same filesystem for rename); final targets must not exist initially; `--output` and `--manifest` must not be the same path/physical file; neither may resolve to the SQLite store or source dataset. Existing files are never overwritten or deleted. A temp file can remain only after crash/cleanup failure; documented, not treated as complete output.
+All temp files are created exclusively via `OpenOptions::create_new` on hidden sibling names in the target's parent directory (`O_CREAT|O_EXCL` on a new leaf; no explicit `O_NOFOLLOW`, though an exclusive new leaf cannot be a pre-existing symlink; same filesystem for rename); final publication targets must not exist initially and are never followed/overwritten; `--output` and `--manifest` must not be the same path/physical file; neither may resolve to the SQLite store or source dataset. Read-only inputs (`verify-replay` manifest/output, store path) may follow symlinks, require regular files where applicable, and are never mutated. Existing target files are never overwritten or deleted. A temp file can remain only after crash/cleanup failure; documented, not treated as complete output.
 
 ## 9. CLI and exit codes
 

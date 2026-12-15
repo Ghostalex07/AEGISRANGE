@@ -33,7 +33,7 @@ Existing Phase 3 hash domains/contracts in `src/hashing.rs` are unchanged:
 - domains: `"aegis.raw.payload.v1\0"`, `"aegis.raw.evidence.v1\0"`, `"aegis.raw.prefix.v1\0"`, `"aegis.raw.source.v1\0"`, `"aegis.config.v1\0"`, `"aegis.ingestion.v1\0"`;
 - constants: `HASH_CONTRACT="aegis.raw.v1"`, `STORE_SCHEMA_VERSION="aegis.store/v1"`, `SOURCE_CONTRACT="aegis.source.v1"`.
 
-New Phase 4 identifiers/domains (implementation deferred):
+New Phase 4 identifiers/domains (implemented in P4-4; see [p4-8-report.md](p4-8-report.md)):
 
 | Name | Value/encoding | Purpose |
 |---|---|---|
@@ -134,7 +134,7 @@ Existing codes 0, 2–21 unchanged. Additive Phase 4 codes:
 
 Ordinary filesystems do not provide a portable atomic transaction across two files. Phase 4 uses **Option A — manifest-last commit marker** when both `--output` and `--manifest` are requested:
 
-1. Require both target paths absent/distinct and not symlinks/store/source collisions; create both temp siblings exclusively/no-follow; write/verify complete output temp and canonical manifest temp; sync files.
+1. Require both target paths absent/distinct and not symlinks/store/source collisions; create both temp siblings exclusively via `OpenOptions::create_new` (`O_CREAT|O_EXCL`; no explicit `O_NOFOLLOW`, new leaf cannot be pre-existing symlink); write/verify complete output temp and canonical manifest temp; sync files.
 2. Publish output temp with no-replace rename. Then publish manifest temp with no-replace rename. Manifest existence indicates a committed replay. If manifest publication fails after output publication, attempt to remove the just-published output (tailored to our no-overwrite creation) and report distinct `REPLAY_PUBLICATION_INCOMPLETE` (exit 26); if cleanup fails, report the uncommitted output path explicitly. A process killed between renames leaves output without manifest; that output is identifiable as uncommitted (missing manifest) and must not be treated as complete provenance.
 3. **stdout:** pre-verify all evidence before first byte; emit bytes with bounded buffer; only after stdout write/flush completes without error write/publish manifest. BrokenPipe/partial stdout cannot be rolled back: no manifest is produced; without `--manifest` existing BrokenPipe policy applies; with `--manifest`, report `REPLAY_PUBLICATION_INCOMPLETE` (26) for failed/closed stdout before manifest, or I/O 3 for non-pipe write error.
 4. **Manifest-only without output is not supported:** `store replay` always emits replay bytes (stdout or `--output`); `--manifest` is a sidecar/commit marker. `verify-replay` only reads/verifies a manifest; it never creates one.

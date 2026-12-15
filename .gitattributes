@@ -1,0 +1,15 @@
+* text=auto eol=lf
+*.rs text
+*.toml text
+*.json text
+*.jsonl text
+*.md text
+
+# Keep GitHub language statistics focused on implementation code.
+docs/** linguist-documentation
+README.md linguist-documentation
+README.es.md linguist-documentation
+AGENTS.md linguist-documentation
+SECURITY.md linguist-documentation
+CONTRIBUTING.md linguist-documentation
+CODE_OF_CONDUCT.md linguist-documentation

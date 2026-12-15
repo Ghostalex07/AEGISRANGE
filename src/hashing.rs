@@ -3,11 +3,13 @@ use crate::jsonl::{JsonlLimits, Terminator};
 pub const HASH_ALGORITHM: &str = "blake3-256";
 pub const HASH_CONTRACT: &str = "aegis.raw.v1";
 pub const STORE_SCHEMA_VERSION: &str = "aegis.store/v1";
+pub const SOURCE_CONTRACT: &str = "aegis.source.v1";
 pub const JSON_DEPTH_CONTRACT: &str = "json-depth-containers-127";
 
 const DOMAIN_PAYLOAD: &[u8] = b"aegis.raw.payload.v1\0";
 const DOMAIN_RECORD: &[u8] = b"aegis.raw.evidence.v1\0";
 const DOMAIN_PREFIX: &[u8] = b"aegis.raw.prefix.v1\0";
+const DOMAIN_SOURCE: &[u8] = b"aegis.raw.source.v1\0";
 const DOMAIN_CONFIG: &[u8] = b"aegis.config.v1\0";
 const DOMAIN_INGESTION: &[u8] = b"aegis.ingestion.v1\0";
 
@@ -43,6 +45,41 @@ pub fn prefix_hash(bytes: &[u8]) -> String {
     let mut hasher = PrefixHasher::new();
     hasher.update(bytes);
     hasher.finalize()
+}
+
+/// BLAKE3-256 over a complete dataset version, with its own versioned domain.
+pub fn source_hash(bytes: &[u8]) -> String {
+    let mut hasher = SourceHasher::new();
+    hasher.update(bytes);
+    hasher.finalize()
+}
+
+/// Incremental full-source identity hasher used before and during ingestion.
+#[derive(Clone)]
+pub struct SourceHasher {
+    inner: blake3::Hasher,
+}
+
+impl SourceHasher {
+    pub fn new() -> Self {
+        let mut inner = blake3::Hasher::new();
+        inner.update(DOMAIN_SOURCE);
+        Self { inner }
+    }
+
+    pub fn update(&mut self, bytes: &[u8]) {
+        self.inner.update(bytes);
+    }
+
+    pub fn finalize(&self) -> String {
+        prefixed_hex(&self.inner.finalize())
+    }
+}
+
+impl Default for SourceHasher {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 /// Incremental prefix hasher used for checkpointing and resume verification.

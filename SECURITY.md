@@ -1,0 +1,39 @@
+# Security Policy
+
+## Project status
+
+AEGISRANGE is a pre-1.0 local-first engineering laboratory. It is **not production-ready** and makes no security certification claim. Only the `main` branch is supported; no released versions are maintained yet.
+
+## Reporting a vulnerability
+
+Please **do not** open a public issue for security vulnerabilities that could expose users or data. Use GitHub's private vulnerability reporting:
+
+1. Go to the repository **Security** tab → **Advisories** → **Report a vulnerability**.
+2. Include affected commit/version, reproduction steps, impact and any proposed fix.
+3. Maintainers will acknowledge and coordinate a fix/disclosure through the advisory.
+
+Repository: https://github.com/Ghostalex07/AEGISRANGE/security/advisories/new
+
+## Declared threat model and scope
+
+- Trusted: the `aegis` binary/source, the explicit `--root` directory and the explicit `--store` path chosen by the local operator.
+- Untrusted: dataset JSONL content, relative dataset paths and malformed/corrupted stores.
+- Out of scope: malicious kernel/filesystem, OS-level attackers with root, supply-chain compromise of the Rust toolchain, cloud/multi-tenant isolation, side-channel attacks, and full-database rewrite adversaries for unkeyed BLAKE3 hashes.
+
+## Known security limitations (documented, not hidden)
+
+- **AUDIT3-009 / authenticity:** unkeyed BLAKE3 verifies consistency/corruption, not authorship. An attacker with SQLite write access can rewrite evidence, checkpoints and hashes consistently. No MAC, signature or external anchor is implemented yet.
+- **AUDIT3-008 / source immutability:** Phase 3.2 prevents silent version mixing on resume/completion using `full_source_hash` and metadata checks, but it is **not** an OS snapshot or lease. Concurrent modification can cause an explicit failure; it is not prevented at the filesystem level. Legacy in-progress ingestions without source identity are non-resumable.
+- **At rest:** SQLite and WAL files are plaintext; rely on OS permissions and full-disk encryption as appropriate.
+- **Path limits:** hardlinks and mounts inside a trusted dataset root are outside the path confinement model.
+- **Tooling:** `cargo-audit`, `cargo-deny`, `gitleaks` and `trivy` were not installed in the local development environment and have not been run here; CI runs the core Rust checks but not external security scanners yet.
+- **Robustness:** no fuzzing, formal verification, coverage percentage or production stress benchmark is claimed.
+
+## Security-relevant documentation
+
+- [Independent audit and resolutions](docs/audits/PHASE3-INDEPENDENT-AUDIT.md)
+- [Phase 3.2 security review](docs/phase3-2/security-review.md)
+- [Source identity design](docs/phase3-2/source-identity-design.md)
+- [Phase 3 security review](docs/phase3/security-review.md)
+- [ADR-0019 source identity](docs/decisions/0019-source-identity-and-immutability.md)
+- [ADR-0017 persistent evidence store](docs/decisions/0017-persistent-evidence-store.md)

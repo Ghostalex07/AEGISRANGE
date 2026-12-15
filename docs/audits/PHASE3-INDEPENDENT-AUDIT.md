@@ -459,3 +459,16 @@ Se autorizó la corrección de los cuatro hallazgos obligatorios y la evaluació
 | AUDIT3-009 | **ACCEPTED LIMITATION** | BLAKE3 sin clave sigue permitiendo sustitución coordinada; sin firma/MAC en Fase 3.1; documentado |
 
 **Validación Fase 3.1:** `cargo fmt --all -- --check`, `cargo clippy --locked --all-targets --all-features -- -D warnings`, `cargo test --locked` (**154 passed, 0 failed**) y `cargo build --release --locked` OK. `cargo-audit`, `cargo-deny`, `gitleaks` y `trivy` no están instalados y no se ejecutaron. Detalle completo en `docs/phase3-1/report.md`, `docs/phase3/test-matrix.md` y `docs/decisions/0018-phase3-1-integrity-hardening.md`.
+
+---
+
+## N. Resolution Phase 3.2 (2026-12-15)
+
+The original findings above remain preserved. Phase 3.2 implemented a source identity contract and resolved AUDIT3-008 for new and migrated stores:
+
+| ID | Phase 3.2 status | Resolution and evidence |
+|---|---|---|
+| AUDIT3-008 | **FIXED** | New `source_identities` table stores `source_contract="aegis.source.v1"` and `full_source_hash = BLAKE3("aegis.raw.source.v1\0" || full source bytes)`. Initial ingestion streams the full source before creating any row; resume streams the full source and requires both checkpoint `prefix_hash` and `full_source_hash` to match; batch commits check descriptor metadata for early mutation detection; `complete` requires the processed-byte hash to equal the stored full source hash; `verify` recomputes source hash over reconstructed complete evidence. Same-size suffix mutation, atomic replacement, hardlink mutation, concurrent modification and verification-time mutation are rejected (exit 16) without overwriting evidence; see `docs/phase3-2/test-matrix.md` (tests T3.2-01…21). Legacy migrated in-progress ingestions without source identity are explicitly non-resumable (`SOURCE_IDENTITY_UNAVAILABLE`, 16); legacy complete evidence remains verifiable. Migration is additive, transactional, preserves evidence and has retry/partial-state tests. Limitations: detection/no-silent-completion, not an OS immutable snapshot; BLAKE3 collision assumptions; extra full read pass. |
+| AUDIT3-009 | **ACCEPTED LIMITATION** | Remains unchanged: unkeyed BLAKE3 does not authenticate authorship; coordinated DB rewrite still passes verify. Documented separately in `docs/phase3-2/security-review.md` and ADR-0019. |
+
+**Decision after Phase 3.2:** original MUST FIX conditions from Phase 3.1 were fixed; AUDIT3-008 is fixed under the documented threat model. Phase 4 remains not started. See `docs/phase3-2/report.md`, `docs/decisions/0019-source-identity-and-immutability.md`.

@@ -108,6 +108,14 @@ Registro cronológico de investigaciones. Cada entrada indica pregunta, fuentes,
 - **Decisión:** BLAKE3 para integridad; bundle verificable; lenguaje explícito de “tamper-evident”, no “tamper-proof”.
 - **Impacto:** ADR-0004 y ADR-0009; el informe no promete autenticidad.
 
+## R-015 — Identidad de fuente e inmutabilidad al reanudar (Fase 3.2)
+
+- **Pregunta:** ¿Cómo evitar que una ingestión reanudada mezcle registros de versiones distintas del mismo archivo sin introducir snapshots pesados?
+- **Fuentes:** ADR-0017/0018, auditoría independiente Fase 3 (`AUDIT3-008`), semántica de descriptores Linux (`open`, `fstat`, `dev`/`ino`, `mtime`/`ctime`), prácticas de hashing completo en streaming, alternativas snapshot/lease consideradas.
+- **Resultado:** hash del archivo completo con dominio propio (`aegis.raw.source.v1`) establecido antes de escribir y verificado al reanudar/terminar; comprobaciones de metadatos del descriptor como señal temprana (no prueba de contenido); migración aditiva con tabla `source_identities` y marca legacy; ingestas legacy `in_progress` no reanudables. No se usa copia snapshot ni lock del SO: la garantía es detección/fallo explícito, no inmutabilidad física.
+- **Decisión:** opción B (hash completo + metadatos de descriptor) implementada; alternativas snapshot/lease documentadas como trabajo futuro; AUDIT3-008 FIXED para almacenes nuevos/migrados; AUDIT3-009 sigue aceptada.
+- **Impacto:** ADR-0019, `docs/phase3-2/*`, tests de regresión y README/documentación profesionalizada.
+
 ## R-014 — Decisión de alcance
 
 - **Pregunta:** ¿Merece la pena pasar a Fase 1?

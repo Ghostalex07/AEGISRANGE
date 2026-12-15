@@ -34,7 +34,7 @@ Al invocar `Store::ingest_file` sobre un `dataset_path` existente:
 
 Nunca se reanuda una ingestión `failed` porque su registro inválido ya está persistido y continuar ocultaría el fallo. Una ingestión `in_progress` con `next_offset == initial_source_size` (lote que terminó justo en EOF antes de la transacción final) es un estado **recuperable legítimo**: `verify` lo acepta y la reanudación lee EOF y marca `complete`. En cambio, `complete` con checkpoint anterior al EOF o `failed` sin registro inválido/metadatos coincidentes se detectan como inconsistentes.
 
-**Límite AUDIT3-008:** un cambio de sufijo no procesado con igual tamaño y prefijo sigue siendo indetectable antes de procesarlo; puede mezclar versiones del archivo y el resultado pasa `verify`. Se documenta explícitamente; la solución propuesta (no implementada) es `full_source_hash` al inicio o snapshot/lease (ADR-0018 §8).
+**Límite AUDIT3-008 (actualizado en Fase 3.2):** un cambio de sufijo no procesado con igual tamaño y prefijo ya no se acepta silenciosamente en almacenes nuevos o migrados: se guarda `full_source_hash` (`aegis.source.v1`) y se verifica el archivo completo antes de reanudar y al completar; ver [docs/phase3-2/report.md](../phase3-2/report.md) y ADR-0019. Las ingestas legacy `in_progress` sin identidad de fuente no se reanudan. Sigue sin existir snapshot/lock inmutable: una escritura concurrente puede provocar fallo explícito, no éxito silencioso.
 
 ## 4. Casos soportados y rechazados
 

@@ -1,0 +1,311 @@
+# AEGISRANGE
+
+[English](README.md) | **Español**
+
+[![Rust](https://img.shields.io/badge/Rust-1.91%2B-orange?logo=rust)](https://www.rust-lang.org/)
+[![Licencia: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](LICENSE-MIT)
+[![CI](https://github.com/Ghostalex07/AEGISRANGE/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Ghostalex07/AEGISRANGE/actions/workflows/ci.yml)
+[![Repositorio](https://img.shields.io/badge/GitHub-Ghostalex07%2FAEGISRANGE-181717?logo=github)](https://github.com/Ghostalex07/AEGISRANGE)
+
+> Laboratorio local-first de integridad de telemetría e ingeniería de detección: conserva los bytes exactos de la evidencia, verifica lo que el pipeline observó realmente y localiza la primera etapa donde se rompe la observabilidad o la detección.
+
+**Estado:** Fases 0–3.2 implementadas. **165 tests en verde en local.** La Fase 4 no ha comenzado.
+
+---
+
+## Índice
+
+1. [Introducción](#introducción)
+2. [El problema](#el-problema)
+3. [Por qué importa la integridad de la telemetría](#por-qué-importa-la-integridad-de-la-telemetría)
+4. [Características clave](#características-clave)
+5. [Cómo funciona](#cómo-funciona)
+6. [Arquitectura](#arquitectura)
+7. [Modelo de integridad de datos y evidencia](#modelo-de-integridad-de-datos-y-evidencia)
+8. [Estado actual](#estado-actual)
+9. [Tecnologías](#tecnologías)
+10. [Instalación y requisitos](#instalación-y-requisitos)
+11. [Compilación](#compilación)
+12. [Ejemplos de uso](#ejemplos-de-uso)
+13. [Flujos CLI](#flujos-cli)
+14. [Tests](#tests)
+15. [Índice de documentación](#índice-de-documentación)
+16. [Roadmap](#roadmap)
+17. [Seguridad y limitaciones](#seguridad-y-limitaciones)
+18. [Contribución](#contribución)
+19. [Licencia](#licencia)
+20. [Autoría y atribución](#autoría-y-atribución)
+
+---
+
+## Introducción
+
+AEGISRANGE es un laboratorio local y determinista en Rust para la **integridad de telemetría de seguridad**. Ingiere datasets JSONL bajo una raíz explícita confiable, conserva los bytes originales exactos de cada registro, almacena evidencia duradera en SQLite, calcula hashes BLAKE3 con dominios versionados y verifica que evidencia, checkpoints e identidad de fuente sigan siendo consistentes entre ejecuciones, interrupciones y reanudaciones.
+
+Es deliberadamente pequeño y auditable: un crate Rust síncrono, un binario, una base SQLite local, sin nube ni servicios.
+
+### Qué NO es AEGISRANGE
+
+AEGISRANGE **no** es:
+
+- un SIEM ni un lago de logs;
+- un motor de detección general ni un runtime Sigma completo;
+- un sustituto de plataformas de telemetría existentes (Wazuh, Falco, colectores OpenTelemetry, etc.);
+- un servicio cloud ni un dashboard alojado;
+- una plataforma de simulación de ataques;
+- un appliance forense inmutable ni una cadena de custodia firmada.
+
+Su foco es más estrecho: **evidencia de bytes exactos, ingesta reproducible, verificación de integridad, escenarios de fallo controlados y diagnóstico basado en evidencia** para experimentos de detection engineering.
+
+## El problema
+
+Una regla de detección puede fallar aunque la regla sea correcta. El evento puede no haberse generado, perderse en la recolección, alterarse o reordenarse al parsear/normalizar, duplicarse en un reintento, truncarse por un límite o indexarse distinto en el backend. Cuando algo se rompe, a menudo falta una forma reproducible de preguntar: *¿en qué etapa la telemetría dejó de corresponder a lo que ocurrió, y qué bytes exactos lo demuestran?*
+
+AEGISRANGE trata la telemetría como un pipeline y produce evidencia verificable de cada etapa en lugar de asumir que el pipeline conservó el evento original.
+
+## Por qué importa la integridad de la telemetría
+
+- **Detection engineering:** un test de reglas solo es válido si el evento de entrada no se normalizó o perdió silenciosamente antes de evaluarse.
+- **Respuesta a incidentes y forense:** bytes originales exactos y transformaciones explícitas hacen que los hallazgos sean reproducibles y revisables.
+- **QA y reproducibilidad:** semillas, fingerprints de configuración, hashes, offsets y checkpoints permiten comparar ejecuciones en vez de suponer.
+- **Laboratorios locales:** los analistas pueden experimentar con fallos sin enviar telemetría sensible a terceros.
+
+## Características clave
+
+| Capacidad | Implementado |
+|---|---|
+| Validación de eventos/experimentos | JSON Schema Draft 2020-12 (`aegis.event/v0.1`, `aegis.experiment/v0.1`), rechazo de claves duplicadas en cualquier profundidad, límite de profundidad JSON (127 contenedores), sintaxis JSON estricta, escritura CLI controlada |
+| Ingesta JSONL acotada | Lector streaming con framing LF/CRLF/EOF, offsets/línea/índice exactos, bytes exactos de payload, líneas vacías, límites configurables de fichero/registro/cantidad, interpretación fail-fast |
+| Apertura segura de datasets | Raíz explícita confiable, validación de ruta relativa, `openat2` con `RESOLVE_BENEATH|NO_SYMLINKS|NO_MAGICLINKS` más fallback `openat` + `O_NOFOLLOW`, `fstat` de fichero regular, raíz de directorio no bloqueante |
+| Evidencia duradera | SQLite (`rusqlite` bundled, síncrono, WAL, `synchronous=FULL`), esquema `aegis.store/v1`, evidencia + checkpoint en transacciones |
+| Hashing versionado | BLAKE3-256 con dominios separados (`aegis.raw.payload.v1`, `aegis.raw.evidence.v1`, `aegis.raw.prefix.v1`, `aegis.config.v1`, `aegis.ingestion.v1`, `aegis.raw.source.v1`) |
+| Identidad de fuente (Fase 3.2) | `full_source_hash` (`aegis.source.v1`) establecido antes de ingerir, verificado antes de cada reanudación y al completar; comprobaciones de metadatos para detectar mutaciones concurrentes temprano; reglas de migración legacy v1 |
+| Verificación de integridad | `store verify` detecta corrupción de payload/evidencia/hashes, manipulación de metadatos, estados/checkpoints imposibles, filas huérfanas, manipulación de identidad de fuente y versiones incompatibles — sin auto-reparación |
+| Identidad determinista | Ruta lógica canónica del dataset + fingerprint de configuración semántica → `ing_` + 128 bits hex; sin timestamps en la identidad |
+| Privacidad local | Sin red, nube ni ejecución de contenido; no requiere privilegios elevados para procesar; `#![forbid(unsafe_code)]` en este crate |
+
+> Alcance: derivación de eventos normalizados, replay, inyección de fallos, motor de diagnóstico e integración Sigma **aún no están implementados**. AEGISRANGE no es hoy un motor de detección completo.
+
+## Cómo funciona
+
+### Ciclo de identidad de fuente y reanudación (implementado)
+
+```mermaid
+flowchart LR
+    A[Ruta del dataset] --> B[DatasetRoot::open_file]
+    B --> C[Leer fuente completa: full_source_hash]
+    C --> D[Crear ingestión + checkpoint inicial + identidad de fuente en una transacción]
+    D --> E[Procesar frames en lotes]
+    E --> F[Comprobar metadatos del descriptor antes del commit]
+    F -->|cambiado| X[RESUME_SOURCE_CHANGED exit 16; rollback del lote]
+    F -->|estable| G[Insertar bytes exactos + hashes + avanzar checkpoint]
+    G --> H{¿EOF?}
+    H -->|no| E
+    H -->|sí| I{¿hash procesado == full hash guardado?}
+    I -->|no| X
+    I -->|sí| J[Marcar complete]
+    J --> K[store verify: recalcular hashes e identidad de fuente]
+```
+
+```mermaid
+flowchart TD
+    S[Iniciar ingest] --> Q{¿dataset_path canónico existente?}
+    Q -->|no| N[Hashear toda la fuente antes de escribir<br/>Insertar identidad de fuente]
+    Q -->|sí| V[Verificar evidencia + checkpoint persistidos]
+    V -->|corrupta| ERR1[STORE_CORRUPT exit 13]
+    V -->|checkpoint inválido| ERR2[INTEGRITY_CHECKPOINT_INVALID exit 15]
+    V -->|parcial legacy| ERR3[SOURCE_IDENTITY_UNAVAILABLE exit 16]
+    V -->|íntegra| H[Leer fuente completa:<br/>prefix_hash + full_source_hash]
+    H -->|no coincide| ERR4[RESUME_SOURCE_CHANGED exit 16]
+    H -->|coincide| R[Buscar next_offset y continuar lotes]
+    N --> R
+    R --> DONE[Completar solo si hash procesado == full hash guardado]
+```
+
+## Arquitectura
+
+```mermaid
+flowchart LR
+    DS[Dataset JSONL] --> ING[Motor de ingesta<br/>lector acotado + rutas seguras]
+    ING --> VAL[Validación<br/>UTF-8, JSON único, profundidad, esquemas]
+    ING --> HASH[Hashing BLAKE3 versionado]
+    VAL --> STORE[(Almacén SQLite)]
+    HASH --> STORE
+    STORE --> VER[store verify]
+    STORE --> INS[store inspect]
+    VER --> OUT[Estado JSON/texto estructurado]
+    INS --> OUT
+```
+
+| Módulo | Responsabilidad |
+|---|---|
+| `src/jsonl.rs` | Framing JSONL a nivel de bytes, offsets, terminadores, límites; sin interpretar JSON |
+| `src/ingest.rs` | Interpretación de registros, reporte fail-fast, códigos de issue |
+| `src/safe_path.rs` | Apertura segura con raíz explícita (`openat2`/fallback `openat`, `fstat`, `O_NOFOLLOW`) |
+| `src/validation.rs` | Clasificación de versión/esquema, rechazo de duplicados, profundidad JSON, semántica, frontera `ValidDocument` |
+| `src/hashing.rs` | Dominios versionados para payload, evidencia, prefijo, fuente, configuración e ingestion id |
+| `src/store.rs` | Esquema/migraciones SQLite, transacciones, checkpoints, verificación de reanudación, `verify` e `inspect` |
+| `src/cli.rs` | `aegis validate`, `aegis ingest`, `aegis store init|verify|inspect`; política controlada de stdout/stderr |
+
+## Modelo de integridad de datos y evidencia
+
+- **Los bytes originales mandan:** cada payload se guarda como BLOB exacto con el terminador separado (`LF`, `CRLF` o `NONE`). El JSON nunca se reserializa para almacenar ni hashear.
+- **Reconstrucción:** `records` + `empty_lines` + offsets + terminadores reconstruyen el prefijo procesado byte a byte.
+- **Hashes:** `payload_hash`, `record_hash`, `prefix_hash`, `full_source_hash`, `config_fingerprint` e `ingestion_id` con dominios separados y versión.
+- **Checkpoints atómicos:** cada lote confirma evidencia y checkpoint en una transacción SQLite; `complete` solo se marca tras verificar EOF.
+- **Verificación fail-closed:** `store verify` nunca repara ni sobrescribe evidencia. Estados: `intact` (0), `incompatible_version` (12), `corrupt` (13), `metadata_inconsistent` (14), `checkpoint_invalid` (15), `storage_access_error` (3).
+- **AUDIT3-008:** corregido para almacenes nuevos/migrados; la reanudación valida hash completo y prefijo; escrituras concurrentes causan fallo explícito, no mezcla silenciosa. Es detección, **no** un snapshot inmutable del SO. BLAKE3 sin clave no prueba autoría (AUDIT3-009).
+
+Contratos: [contrato de integridad](docs/phase3/integrity-contract.md), [esquema de persistencia](docs/phase3/persistence-schema.md), [checkpoints y reanudación](docs/phase3/checkpoint-and-resume.md), [diseño de identidad de fuente](docs/phase3-2/source-identity-design.md).
+
+## Estado actual
+
+| Fase | Estado | Resumen |
+|---|---|---|
+| 0 | Completada | Investigación, análisis competitivo/originalidad, ADRs, arquitectura, riesgos y roadmap |
+| 1 / 1.1 | Completada | Modelo evento/experimento v0.1, JSON Schema, `aegis validate`, hardening de duplicados/profundidad/CLI |
+| 2 / 2.1 | Completada | Ingesta JSONL segura y acotada, raíz FIFO-safe, fallback determinista |
+| 3 | Completada | Almacén SQLite persistente, contrato BLAKE3, checkpoints, resume, `store verify|inspect` |
+| 3.1 | Completada | Hardening de integridad: metadatos, estados/checkpoints, pre-verificación de reanudación, huérfanos, rutas canónicas y esquema |
+| 3.2 | Completada | Identidad de fuente (`full_source_hash`, `aegis.source.v1`), migración legacy segura y profesionalización de GitHub |
+| 4+ | No iniciada | Replay, fault injection, diagnóstico, Sigma, collector Linux y calidad/release |
+
+**Tests:** 165 en verde en local (`cargo test --locked`). No se afirma fuzzing, verificación formal ni porcentaje de cobertura.
+
+## Tecnologías
+
+Rust 1.91.1, edition 2024, MSRV 1.91, síncrono, `#![forbid(unsafe_code)]`. Dependencias directas: `clap` 4.6 (derive), `serde` 1.0, `serde_json` 1.0, `jsonschema` 0.66 (Draft 2020-12, features por defecto desactivadas), `rusqlite` 0.44 (`bundled`, sin features por defecto), `blake3` 1.8, `rustix` 1.1 (`fs`), `thiserror` 2.0; dev: `assert_cmd`, `predicates`, `tempfile`. `Cargo.lock` fija 120 paquetes; 84 paquetes únicos en el árbol normal Linux. `cargo-audit`, `cargo-deny`, `gitleaks` y `trivy` no están instalados en el entorno local y no se ejecutaron.
+
+## Instalación y requisitos
+
+Linux (x86_64 probado), Rust 1.91.1 o stable compatible con edition 2024, `git` para clonar. Sin Docker, servidor de BD, cuenta cloud ni root para validar/ingerir.
+
+```console
+git clone https://github.com/Ghostalex07/AEGISRANGE.git
+cd AEGISRANGE
+rustc --version
+cargo --version
+```
+
+## Compilación
+
+```console
+cargo build --release --locked
+./target/release/aegis --help
+```
+
+Binario: `target/release/aegis`. `Cargo.lock` está versionado y los comandos de validación usan `--locked`.
+
+## Ejemplos de uso
+
+```console
+cargo run --locked -- validate fixtures/valid/event-minimal.json
+cargo run --locked -- ingest --root fixtures/ingest sample.jsonl
+cargo run --locked -- store init /tmp/aegis.db
+cargo run --locked -- ingest --root fixtures/ingest --store /tmp/aegis.db --format json sample.jsonl
+cargo run --locked -- store verify /tmp/aegis.db --format json
+cargo run --locked -- store inspect /tmp/aegis.db --format json
+```
+
+### Códigos de salida
+
+| Código | Significado |
+|---:|---|
+| 0 | Éxito / `intact` |
+| 2 | Error de uso CLI |
+| 3 | Error de E/S o ruta (`OPEN_IO_ERROR`, `SYMLINK_REJECTED`, `STORE_DATASET_CONFLICT`, …) |
+| 4 | Límite de tamaño/registros o configuración de almacén inválida |
+| 5–8 | Validación: sintaxis, versión no soportada, schema, semántica |
+| 9 | Clave JSON duplicada |
+| 10 | Límite de recursos/profundidad JSON |
+| 11 | Problema de interpretación de registro (UTF-8/JSON/schema) |
+| 12 | Versión de esquema/contrato del almacén incompatible |
+| 13 | Evidencia o base SQLite corrupta |
+| 14 | Inconsistencia de metadatos/estado/huérfanos |
+| 15 | Checkpoint inválido |
+| 16 | Fuente cambiada o no disponible al reanudar |
+| 17 | Configuración de ingestión distinta |
+| 18 | Ingestión ya completada |
+| 19 | Ingestión fallida previa no reanudable |
+| 20 | Error de escritura del almacén |
+
+## Flujos CLI
+
+```console
+# Validar fixtures
+cargo run --locked -- validate fixtures/valid/experiment-minimal.json
+# Evidencia persistente
+aegis store init ./lab.db
+aegis ingest --root ./datasets --store ./lab.db --format json sample.jsonl
+aegis store verify ./lab.db --format json
+aegis store inspect ./lab.db --format json
+```
+
+Una ingestión parcial queda `in_progress` solo si la fuente no cambió y es verificable. Repetir el mismo comando con la misma ruta y límites reanuda tras validar evidencia y `full_source_hash`; cambios de prefijo/sufijo/tamaño/configuración devuelven error no-cero y nunca completan silenciosamente. Tras cachear dependencias puede usarse `--offline`.
+
+## Tests
+
+```console
+cargo fmt --all -- --check
+cargo clippy --locked --all-targets --all-features -- -D warnings
+cargo test --locked
+cargo build --release --locked
+```
+
+Grupos: unitarios lib (43), CLI ingest (11), CLI store (9), CLI validate (20), hashing API (8), ingest API (22), store API (20), validation API (32). Los tests crean bases/datasets temporales fuera del repositorio.
+
+## Índice de documentación
+
+Índice central en inglés: [docs/README.md](docs/README.md). Accesos principales:
+
+- **Arquitectura:** [overview](docs/architecture/overview.md), [Phase 3 design](docs/phase3/design.md), [source identity design](docs/phase3-2/source-identity-design.md)
+- **Investigación:** [docs/research/](docs/research/), [competitive analysis](docs/research/competitive-analysis.md), [originality analysis](docs/research/originality-analysis.md), [research log](docs/research/research-log.md)
+- **ADRs:** [docs/decisions/](docs/decisions/) (ADR-0001…0019), incluidos [ADR-0017](docs/decisions/0017-persistent-evidence-store.md), [ADR-0018](docs/decisions/0018-phase3-1-integrity-hardening.md), [ADR-0019](docs/decisions/0019-source-identity-and-immutability.md)
+- **Ingesta:** [Phase 2 design](docs/phase2/ingestion-design.md), [Phase 2.1](docs/phase2-1/report.md)
+- **Persistencia e integridad:** [integrity contract](docs/phase3/integrity-contract.md), [persistence schema](docs/phase3/persistence-schema.md), [checkpoint and resume](docs/phase3/checkpoint-and-resume.md), [Phase 3 report](docs/phase3/report.md), [Phase 3.1 report](docs/phase3-1/report.md)
+- **Seguridad:** [Fase 3](docs/phase3/security-review.md), [Fase 3.2](docs/phase3-2/security-review.md), [Fase 2](docs/phase2/security-review.md)
+- **Auditorías:** [Fase 1](docs/audits/PHASE1-TECHNICAL-AUDIT.md), [Fase 3 y resoluciones](docs/audits/PHASE3-INDEPENDENT-AUDIT.md)
+- **Tests:** [Fase 3.2 test matrix](docs/phase3-2/test-matrix.md), [Fase 3](docs/phase3/test-matrix.md), [Fase 2.1](docs/phase2-1/test-matrix.md), [testing strategy](docs/architecture/testing-strategy.md)
+- **Roadmap/riesgos:** [roadmap](docs/architecture/roadmap.md), [risks](docs/architecture/risks.md)
+
+La documentación histórica de Fases 0–3.1 está mayoritariamente en español y se conserva para trazabilidad; la documentación nueva está en inglés. El [informe Fase 3.2](docs/phase3-2/report.md) resume el estado actual.
+
+## Roadmap
+
+| Fase | Foco | Estado |
+|---|---|---|
+| 0 | Investigación, originalidad, arquitectura, ADRs | Hecha |
+| 1 / 1.1 | Modelo evento/experimento, CLI de validación, hardening | Hecha |
+| 2 / 2.1 | Ingesta JSONL segura y hardening | Hecha |
+| 3 / 3.1 / 3.2 | Evidencia persistente, hashing, checkpoints, hardening, identidad de fuente | Hecha |
+| 4 | Replay determinista sobre evidencia persistida | No iniciada |
+| 5 | Inyección controlada de fallos | No iniciada |
+| 6 | Diagnóstico basado en reglas y evidencia | No iniciada |
+| 7 | Interoperabilidad Sigma (diferida) | No iniciada |
+| 8 | Colector Linux / auditd / eBPF (avanzado, diferido) | No iniciada |
+| 9 | Calidad, release y endurecimiento CI | No iniciada |
+
+No existe todavía release, servicio alojado ni dashboard.
+
+## Seguridad y limitaciones
+
+- **No es un sistema de autenticación:** BLAKE3 sin clave detecta corrupción/inconsistencia, no autoría. Un atacante con escritura en SQLite puede reescribir evidencia y hashes coherentemente (AUDIT3-009); MAC/firma/anclaje externo es trabajo futuro.
+- **Identidad de fuente es detección, no snapshot:** el hash completo y los metadatos impiden completar silenciosamente con contenido cambiado, pero no hay snapshot/lease del SO; escrituras concurrentes pueden causar fallo explícito (`RESUME_SOURCE_CHANGED`, 16). Ingestas legacy v1 `in_progress` sin identidad de fuente no se reanudan (`SOURCE_IDENTITY_UNAVAILABLE`, 16).
+- **Modelo de confianza:** `--root` y `--store` son rutas explícitas confiables del operador; el contenido del dataset y la ruta relativa son no confiables y están acotados. Hardlinks/montajes dentro de la raíz siguen siendo límites del modelo.
+- **Sin confidencialidad en reposo:** SQLite/WAL están en claro; usar permisos del SO/cifrado de disco si se necesita.
+- **Sin red ni ejecución de comandos:** validación/ingesta no ejecutan contenido; `--store` no puede resolver al mismo fichero que el dataset (`STORE_DATASET_CONFLICT`, 3).
+- **Sin afirmación de producción:** proyecto de laboratorio; sin fuzzing, verificación formal, auditoría externa ni escaneo de vulnerabilidades de dependencias completado. Las herramientas de seguridad no estaban disponibles localmente.
+
+Reporta problemas de seguridad en privado mediante [GitHub Security Advisories](https://github.com/Ghostalex07/AEGISRANGE/security/advisories/new) — ver [SECURITY.md](SECURITY.md).
+
+## Contribución
+
+Lee [CONTRIBUTING.md](CONTRIBUTING.md) y [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) antes de abrir un pull request. Mantén los cambios pequeños, probados y coherentes con las restricciones: Rust síncrono, sin `unsafe`, sin dependencias innecesarias, conservación exacta de bytes, tests deterministas y ningún éxito silencioso ante evidencia corrupta.
+
+## Licencia
+
+Licencia **MIT OR Apache-2.0** a elección (ver [LICENSE-MIT](LICENSE-MIT) y [LICENSE-APACHE](LICENSE-APACHE)). Reglas de terceros (por ejemplo reglas Sigma en fases futuras) conservan su licencia y atribución; el repositorio no copia código de proyectos con licencias incompatibles.
+
+## Autoría y atribución
+
+AEGISRANGE está mantenido por **Ghostalex07** y colaboradores. Las referencias de investigación y prior art se atribuyen en [docs/research/github-references.md](docs/research/github-references.md) y [docs/research/competitive-analysis.md](docs/research/competitive-analysis.md).

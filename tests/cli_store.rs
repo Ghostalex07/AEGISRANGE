@@ -293,6 +293,116 @@ fn cli_help_lists_store_subcommands_and_ingest_store_option() {
     assert!(text.contains("--store"));
 }
 
+fn partial_cli_store(dir: &std::path::Path) -> (String, String, String) {
+    let root = dir.join("root");
+    fs::create_dir_all(&root).expect("root");
+    fs::write(root.join("data.jsonl"), b"{}\n123456\n").expect("dataset");
+    let store = dir.join("store.db");
+    let store_text = store.to_str().expect("store utf8").to_owned();
+    let root_text = root.to_str().expect("root utf8").to_owned();
+    assert_eq!(run(&["store", "init", &store_text]).status.code(), Some(0));
+    let partial = run(&[
+        "ingest",
+        "--root",
+        &root_text,
+        "--store",
+        &store_text,
+        "--format",
+        "json",
+        "--max-record-bytes",
+        "4",
+        "data.jsonl",
+    ]);
+    assert_eq!(partial.status.code(), Some(4), "{partial:?}");
+    (root_text, store_text, "data.jsonl".to_owned())
+}
+
+fn run_partial_resume(root: &str, store: &str) -> std::process::Output {
+    run(&[
+        "ingest",
+        "--root",
+        root,
+        "--store",
+        store,
+        "--format",
+        "json",
+        "--max-record-bytes",
+        "4",
+        "data.jsonl",
+    ])
+}
+
+#[test]
+fn cli_resume_rejects_same_size_mutation_atomic_replacement_and_hardlink() {
+    let dir = tempdir().expect("tempdir");
+    let (root, store, _) = partial_cli_store(dir.path());
+    let data = dir.path().join("root").join("data.jsonl");
+
+    // Same-size suffix change in the unprocessed part.
+    fs::write(&data, b"{}\n654321\n").expect("same-size suffix mutation");
+    let output = run_partial_resume(&root, &store);
+    assert_eq!(output.status.code(), Some(16), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("RESUME_SOURCE_CHANGED"));
+
+    // Atomic rename/replacement with a different same-size file.
+    let replacement = dir.path().join("root").join("replacement.tmp");
+    fs::write(&replacement, b"{}\n111111\n").expect("replacement");
+    fs::rename(&replacement, &data).expect("atomic replace");
+    let output = run_partial_resume(&root, &store);
+    assert_eq!(output.status.code(), Some(16), "{output:?}");
+
+    // Hardlink modification changes the same inode content.
+    let dir = tempdir().expect("tempdir");
+    let (root, store, _) = partial_cli_store(dir.path());
+    let data = dir.path().join("root").join("data.jsonl");
+    let alias = dir.path().join("root").join("alias.jsonl");
+    fs::hard_link(&data, &alias).expect("hardlink");
+    fs::write(&alias, b"{}\n222222\n").expect("mutate through hardlink");
+    let output = run_partial_resume(&root, &store);
+    assert_eq!(output.status.code(), Some(16), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("RESUME_SOURCE_CHANGED"));
+}
+
+#[test]
+fn cli_resume_rejects_deleted_replaced_symlink_and_unreadable_sources() {
+    let dir = tempdir().expect("tempdir");
+    let (root, store, _) = partial_cli_store(dir.path());
+    let data = dir.path().join("root").join("data.jsonl");
+    fs::remove_file(&data).expect("delete source");
+    let output = run_partial_resume(&root, &store);
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("OPEN_IO_ERROR"));
+
+    let dir = tempdir().expect("tempdir");
+    let (root, store, _) = partial_cli_store(dir.path());
+    let data = dir.path().join("root").join("data.jsonl");
+    let real = dir.path().join("root").join("real.jsonl");
+    fs::write(&real, b"{}\n123456\n").expect("real file");
+    fs::remove_file(&data).expect("remove original");
+    std::os::unix::fs::symlink(&real, &data).expect("replace with symlink");
+    let output = run_partial_resume(&root, &store);
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("SYMLINK_REJECTED"));
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempdir().expect("tempdir");
+        let (root, store, _) = partial_cli_store(dir.path());
+        let data = dir.path().join("root").join("data.jsonl");
+        fs::set_permissions(&data, fs::Permissions::from_mode(0o000)).expect("chmod 000");
+        // Non-root CI/user environments must fail opening the source. If the
+        // process is privileged and can still read it, skip only this assertion.
+        if fs::File::open(&data).is_err() {
+            let output = run_partial_resume(&root, &store);
+            assert_eq!(output.status.code(), Some(3), "{output:?}");
+            assert!(String::from_utf8_lossy(&output.stderr).contains("OPEN_IO_ERROR"));
+        }
+        fs::set_permissions(&data, fs::Permissions::from_mode(0o600)).expect("restore perms");
+    }
+}
+
 #[test]
 fn cli_ingest_rejects_store_path_that_resolves_to_the_dataset() {
     let dir = tempdir().expect("tempdir");

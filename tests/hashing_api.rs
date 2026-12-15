@@ -1,6 +1,6 @@
 use aegisrange::hashing::{
-    HASH_ALGORITHM, HASH_CONTRACT, PrefixHasher, config_fingerprint, ingestion_id, payload_hash,
-    prefix_hash, record_hash,
+    HASH_ALGORITHM, HASH_CONTRACT, PrefixHasher, SOURCE_CONTRACT, SourceHasher, config_fingerprint,
+    ingestion_id, payload_hash, prefix_hash, record_hash, source_hash,
 };
 use aegisrange::jsonl::{JsonlLimits, Terminator};
 
@@ -117,6 +117,26 @@ fn ingestion_id_is_deterministic_and_depends_on_path_and_config() {
             })
         )
     );
+}
+
+#[test]
+fn source_hash_uses_its_own_domain_and_is_incremental() {
+    assert_eq!(SOURCE_CONTRACT, "aegis.source.v1");
+    let input = b"{\"a\":1}\r\n\n{\"b\":2}";
+    let direct = source_hash(input);
+    assert!(direct.starts_with("blake3:"));
+    assert_eq!(direct.len(), "blake3:".len() + 64);
+    let mut hasher = SourceHasher::new();
+    hasher.update(&input[..4]);
+    hasher.update(&input[4..]);
+    assert_eq!(direct, hasher.finalize());
+    assert_ne!(direct, prefix_hash(input));
+    assert_ne!(direct, payload_hash(input));
+    assert_ne!(source_hash(b""), prefix_hash(b""));
+    let mut changed = input.to_vec();
+    let last = changed.len() - 1;
+    changed[last] = b'3';
+    assert_ne!(direct, source_hash(&changed));
 }
 
 #[test]

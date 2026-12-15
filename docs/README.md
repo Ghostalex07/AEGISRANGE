@@ -1,0 +1,113 @@
+# AEGISRANGE Documentation Index
+
+English is the primary language for current project documentation. Historical Phase 0–3.1 reports, audits and ADRs are preserved in Spanish for traceability; English Phase 3.2 documents summarize the current state and resolutions.
+
+## Start here
+
+- [Project README](../README.md) — overview, quick start, architecture, security and status
+- [README (Español)](../README.es.md)
+- [Phase 3.2 Report](phase3-2/report.md) — source identity/immutability and repository professionalization
+- [Phase 3.2 Source Identity Design](phase3-2/source-identity-design.md)
+- [Phase 3.2 Test Matrix](phase3-2/test-matrix.md)
+- [Phase 3.2 Security Review](phase3-2/security-review.md)
+
+## Architecture and roadmap
+
+- [Architecture overview](architecture/overview.md)
+- [Testing strategy](architecture/testing-strategy.md)
+- [Local installation](architecture/local-install.md)
+- [Roadmap](architecture/roadmap.md)
+- [Risks](architecture/risks.md)
+- [Event model (Phase 0 vision)](architecture/event-model.md)
+- [Experiment format (Phase 0 vision)](architecture/experiment-format.md)
+
+## Research
+
+- [Competitive analysis](research/competitive-analysis.md)
+- [Originality analysis](research/originality-analysis.md)
+- [Technology evaluation](research/technology-evaluation.md)
+- [GitHub references and prior art](research/github-references.md)
+- [Rust ecosystem](research/rust-ecosystem.md)
+- [Research log](research/research-log.md)
+
+## Architecture Decision Records
+
+All ADRs live in [docs/decisions/](decisions/):
+
+- [ADR-0001](decisions/0001-rust-modular-monolith.md) — Rust modular monolith
+- [ADR-0002](decisions/0002-sqlite-rusqlite.md) — SQLite with synchronous rusqlite
+- [ADR-0003](decisions/0003-json-experiment-format.md) — canonical JSON experiment format
+- [ADR-0004](decisions/0004-event-identity-and-hashing.md) — event identity and hashing vision
+- [ADR-0005](decisions/0005-deterministic-replay.md) — deterministic replay
+- [ADR-0006](decisions/0006-fault-injection-semantics.md) — fault injection semantics
+- [ADR-0007](decisions/0007-no-async-tokio-phase1.md) — no async/Tokio in Phase 1
+- [ADR-0008](decisions/0008-sigma-integration-deferred.md) — Sigma integration deferred
+- [ADR-0009](decisions/0009-evidence-store.md) — evidence store
+- [ADR-0010](decisions/0010-phase1-identity-correction.md) — Phase 1 identity correction
+- [ADR-0011](decisions/0011-original-bytes-and-jsonl-contract.md) — original bytes and JSONL contract
+- [ADR-0012](decisions/0012-duplicate-keys-and-json-depth.md) — duplicate keys and JSON depth
+- [ADR-0013](decisions/0013-safe-dataset-path-resolution.md) — safe dataset path resolution
+- [ADR-0014](decisions/0014-validation-boundary.md) — validation boundary
+- [ADR-0015](decisions/0015-jsonl-ingestion-and-safe-open.md) — JSONL ingestion and safe open
+- [ADR-0016](decisions/0016-phase2-1-ingestion-hardening.md) — Phase 2.1 ingestion hardening
+- [ADR-0017](decisions/0017-persistent-evidence-store.md) — persistent evidence store, hashing and checkpoints
+- [ADR-0018](decisions/0018-phase3-1-integrity-hardening.md) — Phase 3.1 integrity hardening
+- [ADR-0019](decisions/0019-source-identity-and-immutability.md) — Phase 3.2 source identity and immutability
+
+## Ingestion
+
+- [Phase 2 ingestion design](phase2/ingestion-design.md)
+- [Phase 2 report](phase2/report.md)
+- [Phase 2 security review](phase2/security-review.md)
+- [Phase 2 test matrix](phase2/test-matrix.md)
+- [Phase 2.1 hardening report](phase2-1/report.md)
+- [Phase 2.1 security review](phase2-1/security-review.md)
+- [Phase 2.1 test matrix](phase2-1/test-matrix.md)
+- [Phase 1-1 integrity contract](phase1-1/integrity-contract.md)
+
+## Persistence and integrity
+
+- [Phase 3 design](phase3/design.md)
+- [Phase 3 integrity and hashing contract](phase3/integrity-contract.md)
+- [Phase 3 persistence schema](phase3/persistence-schema.md)
+- [Phase 3 checkpoint and resume](phase3/checkpoint-and-resume.md)
+- [Phase 3 report](phase3/report.md)
+- [Phase 3 security review](phase3/security-review.md)
+- [Phase 3 test matrix](phase3/test-matrix.md)
+- [Phase 3.1 report](phase3-1/report.md)
+- [Phase 3.2 source identity design](phase3-2/source-identity-design.md)
+
+## Validation and CLI (earlier phases)
+
+- [Phase 1 report](phase1/report.md)
+- [Phase 1 architecture](phase1/architecture.md)
+- [Event model v0.1](phase1/event-model.md)
+- [Experiment model v0.1](phase1/experiment-model.md)
+- [CLI validate](phase1/cli.md)
+- [Dependencies and licenses](phase1/dependencies.md)
+- [Phase 1.1 report](phase1-1/report.md)
+- [Phase 1.1 hardening](phase1-1/hardening.md)
+- [Phase 1.1 test matrix](phase1-1/test-matrix.md)
+
+## Audits
+
+- [Phase 0 report](PHASE0-REPORT.md)
+- [Phase 1 technical audit](audits/PHASE1-TECHNICAL-AUDIT.md)
+- [Phase 3 independent audit + Phase 3.1/3.2 resolution sections](audits/PHASE3-INDEPENDENT-AUDIT.md) — original findings preserved
+
+## Testing
+
+- [Phase 3.2 adversarial test matrix](phase3-2/test-matrix.md) — source identity, mutations, interruptions, migration
+- [Phase 3 test matrix](phase3/test-matrix.md)
+- [Phase 3.1 test matrix](phase3/test-matrix.md) — see Phase 3.1 section
+- [Phase 2.1 test matrix](phase2-1/test-matrix.md)
+- [Phase 2 test matrix](phase2/test-matrix.md)
+- [Phase 1.1 test matrix](phase1-1/test-matrix.md)
+- [Testing strategy](architecture/testing-strategy.md)
+
+## Security and project policy
+
+- [SECURITY.md](../SECURITY.md) — vulnerability reporting and security scope
+- [CONTRIBUTING.md](../CONTRIBUTING.md) — development workflow and constraints
+- [CODE_OF_CONDUCT.md](../CODE_OF_CONDUCT.md)
+- [License MIT](../LICENSE-MIT) / [License Apache-2.0](../LICENSE-APACHE)

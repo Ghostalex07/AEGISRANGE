@@ -1,6 +1,6 @@
 use crate::hashing::{
-    HASH_ALGORITHM, HASH_CONTRACT, PrefixHasher, STORE_SCHEMA_VERSION, config_fingerprint,
-    ingestion_id, payload_hash, record_hash,
+    HASH_ALGORITHM, HASH_CONTRACT, PrefixHasher, SOURCE_CONTRACT, STORE_SCHEMA_VERSION,
+    SourceHasher, config_fingerprint, ingestion_id, payload_hash, record_hash,
 };
 use crate::ingest::{
     IngestError, IngestIssue, IngestReport, IngestStatus, RecordIssueCode, interpret_payload,
@@ -16,6 +16,8 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params};
 use serde::Serialize;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -99,6 +101,30 @@ CREATE TABLE empty_lines (
 
 CREATE INDEX idx_records_ingestion_start ON records(ingestion_id, payload_start);
 CREATE INDEX idx_empty_lines_ingestion_start ON empty_lines(ingestion_id, payload_start);
+
+CREATE TABLE source_identities (
+    ingestion_id TEXT PRIMARY KEY REFERENCES ingestions(ingestion_id) ON DELETE CASCADE,
+    source_contract TEXT NOT NULL,
+    full_source_hash TEXT NOT NULL,
+    source_size INTEGER NOT NULL CHECK(source_size >= 0)
+);
+
+CREATE TABLE legacy_source_ingestions (
+    ingestion_id TEXT PRIMARY KEY REFERENCES ingestions(ingestion_id) ON DELETE CASCADE
+);
+"#;
+
+const SOURCE_IDENTITY_DDL: &str = r#"
+CREATE TABLE IF NOT EXISTS source_identities (
+    ingestion_id TEXT PRIMARY KEY REFERENCES ingestions(ingestion_id) ON DELETE CASCADE,
+    source_contract TEXT NOT NULL,
+    full_source_hash TEXT NOT NULL,
+    source_size INTEGER NOT NULL CHECK(source_size >= 0)
+);
+
+CREATE TABLE IF NOT EXISTS legacy_source_ingestions (
+    ingestion_id TEXT PRIMARY KEY REFERENCES ingestions(ingestion_id) ON DELETE CASCADE
+);
 "#;
 
 #[derive(Debug, Clone, Serialize)]
@@ -236,6 +262,7 @@ impl VerifyReport {
             | StoreError::PreviouslyFailed { .. }
             | StoreError::InvalidConfig { .. }
             | StoreError::DatasetConflict { .. }
+            | StoreError::SourceIdentityUnavailable { .. }
             | StoreError::Ingest(_) => (VerifyStatus::StorageAccessError, None, None),
         };
         Self {
@@ -283,6 +310,8 @@ pub enum StoreError {
     WriteFailed { message: String },
     #[error("{message}")]
     DatasetConflict { message: String },
+    #[error("{message}")]
+    SourceIdentityUnavailable { message: String },
     #[error(transparent)]
     Ingest(#[from] IngestError),
 }
@@ -352,6 +381,7 @@ impl StoreError {
             Self::InvalidConfig { .. } => "STORE_CONFIG_INVALID",
             Self::WriteFailed { .. } => "STORE_WRITE_ERROR",
             Self::DatasetConflict { .. } => "STORE_DATASET_CONFLICT",
+            Self::SourceIdentityUnavailable { .. } => "SOURCE_IDENTITY_UNAVAILABLE",
             Self::Ingest(error) => error.code(),
         }
     }
@@ -369,6 +399,7 @@ impl StoreError {
             Self::InvalidConfig { .. } => EXIT_TOO_LARGE,
             Self::WriteFailed { .. } => EXIT_STORE_WRITE_ERROR,
             Self::DatasetConflict { .. } => EXIT_IO,
+            Self::SourceIdentityUnavailable { .. } => EXIT_RESUME_SOURCE_CHANGED,
             Self::Ingest(error) => error.exit_code(),
         }
     }
@@ -394,6 +425,13 @@ struct IngestionRow {
     complete: i64,
     failure_code: Option<String>,
     failure_message: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+struct SourceIdentityRow {
+    source_contract: String,
+    full_source_hash: String,
+    source_size: i64,
 }
 
 #[derive(Debug, Clone)]
@@ -427,6 +465,7 @@ impl Store {
         };
         apply_pragmas(&conn)?;
         if existed {
+            ensure_source_identity_schema(&conn)?;
             load_meta(&conn)?;
             return Ok(Self {
                 path: path.to_path_buf(),
@@ -456,6 +495,7 @@ impl Store {
         let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
             .map_err(|error| StoreError::io(format!("cannot open store: {error}")))?;
         apply_pragmas(&conn)?;
+        ensure_source_identity_schema(&conn)?;
         load_meta(&conn)?;
         Ok(Self {
             path: path.to_path_buf(),
@@ -471,6 +511,7 @@ impl Store {
         let conn = Connection::open_with_flags(&self.path, OpenFlags::SQLITE_OPEN_READ_WRITE)
             .map_err(|error| StoreError::io(format!("cannot open store: {error}")))?;
         apply_pragmas(&conn)?;
+        ensure_source_identity_schema(&conn)?;
         load_meta(&conn)?;
         Ok(conn)
     }
@@ -590,15 +631,44 @@ impl Store {
                         StoreError::invalid_checkpoint("negative checkpoint empty count")
                     })?;
 
-                let (hasher, computed_hash) = hash_source_prefix(file, next_offset)?;
-                if computed_hash != checkpoint.prefix_hash {
-                    return Err(StoreError::source_changed(
-                        "source prefix no longer matches the stored checkpoint prefix hash",
+                let source_identity = match read_source_identity(&conn, &row.ingestion_id)? {
+                    Some(identity) => identity,
+                    None if is_legacy_ingestion(&conn, &row.ingestion_id)? => {
+                        return Err(StoreError::SourceIdentityUnavailable {
+                            message: format!(
+                                "legacy ingestion {} has no stored full source identity and cannot be resumed safely",
+                                row.ingestion_id
+                            ),
+                        });
+                    }
+                    None => {
+                        return Err(StoreError::corrupt(
+                            "source identity is missing for in-progress ingestion",
+                        ));
+                    }
+                };
+                if source_identity.source_contract != SOURCE_CONTRACT {
+                    return Err(StoreError::InvalidConfig {
+                        message: format!(
+                            "unsupported source identity contract '{}'",
+                            source_identity.source_contract
+                        ),
+                    });
+                }
+                if source_identity.source_size != row.initial_source_size {
+                    return Err(StoreError::corrupt(
+                        "source identity size does not match ingestion source size",
                     ));
                 }
-                file.seek(SeekFrom::Start(next_offset)).map_err(|error| {
-                    StoreError::io(format!("cannot seek to checkpoint offset: {error}"))
-                })?;
+                let scan = verify_source_identity(
+                    file,
+                    u64::try_from(row.initial_source_size).map_err(|_| {
+                        StoreError::source_changed("ingestion has a negative initial source size")
+                    })?,
+                    next_offset,
+                    &checkpoint.prefix_hash,
+                    &source_identity.full_source_hash,
+                )?;
                 let (valid, invalid) = count_records_by_status(&conn, &row.ingestion_id)?;
                 let mut report = IngestReport::new();
                 report.records_found = record_count;
@@ -614,13 +684,21 @@ impl Store {
                     next_line_number,
                     record_count,
                     empty_line_count,
-                    prefix_hasher: hasher,
+                    prefix_hasher: scan.prefix_hasher,
+                    source_hasher: scan.processed_source_hasher,
+                    full_source_hash: source_identity.full_source_hash.clone(),
                     last_record_hash: checkpoint.last_record_hash.clone(),
                     report,
                 };
                 (true, state)
             }
             None => {
+                let full_source_hash = hash_new_source(
+                    file,
+                    u64::try_from(initial_size).map_err(|_| {
+                        StoreError::source_changed("initial source size is negative")
+                    })?,
+                )?;
                 let state = IngestState {
                     ingestion_id: ingestion_id.clone(),
                     config_fingerprint: config.clone(),
@@ -630,6 +708,8 @@ impl Store {
                     record_count: 0,
                     empty_line_count: 0,
                     prefix_hasher: PrefixHasher::new(),
+                    source_hasher: SourceHasher::new(),
+                    full_source_hash: full_source_hash.clone(),
                     last_record_hash: None,
                     report: IngestReport::new(),
                 };
@@ -672,6 +752,20 @@ impl Store {
                 .map_err(|error| {
                     StoreError::write_failed(format!("cannot insert initial checkpoint: {error}"))
                 })?;
+                tx.execute(
+                    "INSERT INTO source_identities(
+                        ingestion_id, source_contract, full_source_hash, source_size
+                     ) VALUES (?1, ?2, ?3, ?4)",
+                    params![
+                        ingestion_id,
+                        SOURCE_CONTRACT,
+                        full_source_hash,
+                        initial_size
+                    ],
+                )
+                .map_err(|error| {
+                    StoreError::write_failed(format!("cannot insert source identity: {error}"))
+                })?;
                 tx.commit().map_err(|error| {
                     StoreError::write_failed(format!("cannot commit initial ingestion: {error}"))
                 })?;
@@ -683,6 +777,10 @@ impl Store {
 
         let mut state = state;
         let effective_batch = batch_frames.max(1);
+        let source_probe = file
+            .try_clone()
+            .map_err(|error| StoreError::io(format!("cannot clone source descriptor: {error}")))?;
+        let expected_source_metadata = SourceMetadata::from_file(&source_probe)?;
         let mut reader = JsonlReader::with_start(
             file,
             state.limits,
@@ -692,7 +790,14 @@ impl Store {
         );
         let mut completed = false;
         loop {
-            let outcome = process_batch(&mut conn, &mut state, &mut reader, effective_batch)?;
+            let outcome = process_batch(
+                &mut conn,
+                &mut state,
+                &mut reader,
+                effective_batch,
+                &source_probe,
+                &expected_source_metadata,
+            )?;
             let committed_offset = state.next_offset;
             match outcome {
                 BatchOutcome::Continue => {
@@ -814,6 +919,76 @@ impl Store {
     }
 }
 
+fn table_exists(conn: &Connection, name: &str) -> Result<bool, StoreError> {
+    let count: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+            params![name],
+            |row| row.get(0),
+        )
+        .map_err(|error| StoreError::corrupt(format!("cannot inspect store tables: {error}")))?;
+    Ok(count == 1)
+}
+
+fn ensure_source_identity_schema(conn: &Connection) -> Result<(), StoreError> {
+    if !table_exists(conn, "schema_meta")? {
+        return Ok(());
+    }
+    let meta: Option<(String, String, String)> = conn
+        .query_row(
+            "SELECT schema_version, hash_contract, hash_algorithm
+             FROM schema_meta WHERE singleton = 1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()
+        .map_err(|error| StoreError::corrupt(format!("cannot read store metadata: {error}")))?;
+    if meta
+        != Some((
+            STORE_SCHEMA_VERSION.to_owned(),
+            HASH_CONTRACT.to_owned(),
+            HASH_ALGORITHM.to_owned(),
+        ))
+    {
+        // Let load_meta report corruption or an incompatible version without
+        // creating tables in an arbitrary database.
+        return Ok(());
+    }
+    validate_schema_structure(conn, false)?;
+    let has_source = table_exists(conn, "source_identities")?;
+    let has_legacy = table_exists(conn, "legacy_source_ingestions")?;
+    match (has_source, has_legacy) {
+        (true, true) => Ok(()),
+        (false, false) => {
+            let tx = conn.unchecked_transaction().map_err(|error| {
+                StoreError::write_failed(format!("cannot start source identity migration: {error}"))
+            })?;
+            tx.execute_batch(SOURCE_IDENTITY_DDL).map_err(|error| {
+                StoreError::write_failed(format!(
+                    "cannot create source identity schema during migration: {error}"
+                ))
+            })?;
+            tx.execute(
+                "INSERT OR IGNORE INTO legacy_source_ingestions(ingestion_id)
+                 SELECT ingestion_id FROM ingestions",
+                [],
+            )
+            .map_err(|error| {
+                StoreError::write_failed(format!("cannot record legacy ingestions: {error}"))
+            })?;
+            tx.commit().map_err(|error| {
+                StoreError::write_failed(format!(
+                    "cannot commit source identity migration: {error}"
+                ))
+            })?;
+            Ok(())
+        }
+        _ => Err(StoreError::corrupt(
+            "incomplete source identity migration state",
+        )),
+    }
+}
+
 fn apply_pragmas(conn: &Connection) -> Result<(), StoreError> {
     conn.busy_timeout(Duration::from_secs(5))
         .map_err(|error| StoreError::io(format!("cannot set busy timeout: {error}")))?;
@@ -889,11 +1064,14 @@ fn load_meta(conn: &Connection) -> Result<SchemaMeta, StoreError> {
     if table_count != 4 {
         return Err(StoreError::corrupt("store schema tables are incomplete"));
     }
-    validate_schema_structure(conn)?;
+    validate_schema_structure(conn, true)?;
     Ok(meta)
 }
 
-fn validate_schema_structure(conn: &Connection) -> Result<(), StoreError> {
+fn validate_schema_structure(
+    conn: &Connection,
+    include_source_tables: bool,
+) -> Result<(), StoreError> {
     const EXPECTED_COLUMNS: &[(&str, &[(&str, i64)])] = &[
         (
             "schema_meta",
@@ -966,8 +1144,23 @@ fn validate_schema_structure(conn: &Connection) -> Result<(), StoreError> {
                 ("next_offset", 0),
             ],
         ),
+        (
+            "source_identities",
+            &[
+                ("ingestion_id", 1),
+                ("source_contract", 0),
+                ("full_source_hash", 0),
+                ("source_size", 0),
+            ],
+        ),
+        ("legacy_source_ingestions", &[("ingestion_id", 1)]),
     ];
     for (table, expected) in EXPECTED_COLUMNS {
+        if !include_source_tables
+            && (*table == "source_identities" || *table == "legacy_source_ingestions")
+        {
+            continue;
+        }
         let mut stmt = conn
             .prepare(&format!("PRAGMA table_info({table})"))
             .map_err(|error| StoreError::corrupt(format!("cannot inspect {table}: {error}")))?;
@@ -990,7 +1183,18 @@ fn validate_schema_structure(conn: &Connection) -> Result<(), StoreError> {
             )));
         }
     }
-    for table in ["checkpoints", "records", "empty_lines"] {
+    let fk_tables: &[&str] = if include_source_tables {
+        &[
+            "checkpoints",
+            "records",
+            "empty_lines",
+            "source_identities",
+            "legacy_source_ingestions",
+        ]
+    } else {
+        &["checkpoints", "records", "empty_lines"]
+    };
+    for table in fk_tables {
         let mut stmt = conn
             .prepare(&format!("PRAGMA foreign_key_list({table})"))
             .map_err(|error| StoreError::corrupt(format!("cannot inspect FK {table}: {error}")))?;
@@ -1066,8 +1270,12 @@ fn validate_schema_structure(conn: &Connection) -> Result<(), StoreError> {
                 "CHECK(terminator IN ('LF', 'CRLF'))",
             ],
         ),
+        ("source_identities", &["CHECK(source_size >= 0)"]),
     ];
     for (table, checks) in required_checks {
+        if !include_source_tables && *table == "source_identities" {
+            continue;
+        }
         let sql: Option<String> = conn
             .query_row(
                 "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?1",
@@ -1154,6 +1362,45 @@ fn read_checkpoint(
     )
     .optional()
     .map_err(|error| StoreError::corrupt(format!("cannot read checkpoint: {error}")))
+}
+
+fn read_source_identity(
+    conn: &Connection,
+    ingestion_id: &str,
+) -> Result<Option<SourceIdentityRow>, StoreError> {
+    conn.query_row(
+        "SELECT source_contract, full_source_hash, source_size
+         FROM source_identities WHERE ingestion_id = ?1",
+        params![ingestion_id],
+        |row| {
+            Ok(SourceIdentityRow {
+                source_contract: row.get(0)?,
+                full_source_hash: row.get(1)?,
+                source_size: row.get(2)?,
+            })
+        },
+    )
+    .optional()
+    .map_err(|error| StoreError::corrupt(format!("cannot read source identity: {error}")))
+}
+
+fn is_legacy_ingestion(conn: &Connection, ingestion_id: &str) -> Result<bool, StoreError> {
+    let count: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM legacy_source_ingestions WHERE ingestion_id = ?1",
+            params![ingestion_id],
+            |row| row.get(0),
+        )
+        .map_err(|error| StoreError::corrupt(format!("cannot read legacy ingestions: {error}")))?;
+    Ok(count == 1)
+}
+
+fn is_prefixed_blake3_hash(value: &str) -> bool {
+    value.len() == "blake3:".len() + 64
+        && value.starts_with("blake3:")
+        && value["blake3:".len()..]
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
 }
 
 fn checkpoint_view(cp: &CheckpointRow, complete: bool) -> CheckpointView {
@@ -1268,27 +1515,151 @@ fn validate_checkpoint_on_resume(
     Ok(())
 }
 
-fn hash_source_prefix(file: &mut File, length: u64) -> Result<(PrefixHasher, String), StoreError> {
-    file.seek(SeekFrom::Start(0))
-        .map_err(|error| StoreError::io(format!("cannot seek source file: {error}")))?;
-    let mut hasher = PrefixHasher::new();
-    let mut remaining = length;
+struct SourceScan {
+    full_source_hash: String,
+    prefix_hasher: PrefixHasher,
+    processed_source_hasher: SourceHasher,
+    prefix_hash: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct SourceMetadata {
+    size: u64,
+    dev: u64,
+    ino: u64,
+    mtime: i64,
+    mtime_nsec: i64,
+    ctime: i64,
+    ctime_nsec: i64,
+}
+
+impl SourceMetadata {
+    fn from_file(file: &File) -> Result<Self, StoreError> {
+        let metadata = file
+            .metadata()
+            .map_err(|error| StoreError::io(format!("cannot inspect source metadata: {error}")))?;
+        Ok(Self {
+            size: metadata.len(),
+            dev: metadata.dev(),
+            ino: metadata.ino(),
+            mtime: metadata.mtime(),
+            mtime_nsec: metadata.mtime_nsec(),
+            ctime: metadata.ctime(),
+            ctime_nsec: metadata.ctime_nsec(),
+        })
+    }
+}
+
+fn scan_source_identity<R: Read>(
+    reader: &mut R,
+    expected_size: u64,
+    processed_prefix_len: u64,
+) -> Result<SourceScan, StoreError> {
+    if processed_prefix_len > expected_size {
+        return Err(StoreError::source_changed(
+            "checkpoint prefix is larger than the source size",
+        ));
+    }
+    let mut full_hasher = SourceHasher::new();
+    let mut prefix_hasher = PrefixHasher::new();
+    let mut processed_source_hasher = SourceHasher::new();
+    let mut bytes_read = 0u64;
     let mut buffer = [0u8; 8192];
-    while remaining > 0 {
-        let want = usize::try_from(remaining.min(buffer.len() as u64)).unwrap_or(buffer.len());
-        let read = file
-            .read(&mut buffer[..want])
-            .map_err(|error| StoreError::io(format!("cannot read source prefix: {error}")))?;
-        if read == 0 {
+    loop {
+        let read = match reader.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) => {
+                return Err(StoreError::io(format!(
+                    "cannot read source for identity verification: {error}"
+                )));
+            }
+        };
+        let chunk = &buffer[..read];
+        full_hasher.update(chunk);
+        if bytes_read < processed_prefix_len {
+            let take = usize::try_from((processed_prefix_len - bytes_read).min(read as u64))
+                .unwrap_or(read);
+            prefix_hasher.update(&chunk[..take]);
+            processed_source_hasher.update(&chunk[..take]);
+        }
+        bytes_read = bytes_read.saturating_add(read as u64);
+        if bytes_read > expected_size {
             return Err(StoreError::source_changed(
-                "source file is truncated before the checkpoint prefix",
+                "source grew beyond its initial size during identity verification",
             ));
         }
-        hasher.update(&buffer[..read]);
-        remaining -= read as u64;
     }
-    let hash = hasher.finalize();
-    Ok((hasher, hash))
+    if bytes_read != expected_size {
+        return Err(StoreError::source_changed(format!(
+            "source size changed during identity verification: expected {expected_size}, read {bytes_read}"
+        )));
+    }
+    let _ = bytes_read;
+    Ok(SourceScan {
+        full_source_hash: full_hasher.finalize(),
+        prefix_hash: prefix_hasher.finalize(),
+        prefix_hasher,
+        processed_source_hasher,
+    })
+}
+
+fn hash_new_source(file: &mut File, expected_size: u64) -> Result<String, StoreError> {
+    file.seek(SeekFrom::Start(0))
+        .map_err(|error| StoreError::io(format!("cannot seek source file: {error}")))?;
+    let before = SourceMetadata::from_file(file)?;
+    let scan = scan_source_identity(file, expected_size, 0)?;
+    let after = SourceMetadata::from_file(file)?;
+    if before != after {
+        return Err(StoreError::source_changed(
+            "source metadata changed while establishing its content identity",
+        ));
+    }
+    file.seek(SeekFrom::Start(0))
+        .map_err(|error| StoreError::io(format!("cannot seek source file: {error}")))?;
+    Ok(scan.full_source_hash)
+}
+
+fn verify_source_identity(
+    file: &mut File,
+    expected_size: u64,
+    processed_prefix_len: u64,
+    expected_prefix_hash: &str,
+    expected_full_source_hash: &str,
+) -> Result<SourceScan, StoreError> {
+    file.seek(SeekFrom::Start(0))
+        .map_err(|error| StoreError::io(format!("cannot seek source file: {error}")))?;
+    let before = SourceMetadata::from_file(file)?;
+    let scan = scan_source_identity(file, expected_size, processed_prefix_len)?;
+    let after = SourceMetadata::from_file(file)?;
+    if before != after {
+        return Err(StoreError::source_changed(
+            "source metadata changed while verifying its content identity",
+        ));
+    }
+    check_source_scan(&scan, expected_prefix_hash, expected_full_source_hash)?;
+    file.seek(SeekFrom::Start(processed_prefix_len))
+        .map_err(|error| StoreError::io(format!("cannot seek to checkpoint offset: {error}")))?;
+    Ok(scan)
+}
+
+fn check_source_scan(
+    scan: &SourceScan,
+    expected_prefix_hash: &str,
+    expected_full_source_hash: &str,
+) -> Result<(), StoreError> {
+    if scan.prefix_hash != expected_prefix_hash {
+        return Err(StoreError::source_changed(
+            "source prefix no longer matches the stored checkpoint prefix hash",
+        ));
+    }
+    if scan.full_source_hash != expected_full_source_hash {
+        return Err(StoreError::source_changed(
+            "source content no longer matches the stored full source hash",
+        ));
+    }
+    Ok(())
 }
 
 struct IngestState {
@@ -1300,6 +1671,8 @@ struct IngestState {
     record_count: u64,
     empty_line_count: u64,
     prefix_hasher: PrefixHasher,
+    source_hasher: SourceHasher,
+    full_source_hash: String,
     last_record_hash: Option<String>,
     report: IngestReport,
 }
@@ -1317,6 +1690,8 @@ fn process_batch(
     state: &mut IngestState,
     reader: &mut JsonlReader<&mut File>,
     batch_frames: usize,
+    source_probe: &File,
+    expected_source_metadata: &SourceMetadata,
 ) -> Result<BatchOutcome, StoreError> {
     let tx = conn.transaction().map_err(|error| {
         StoreError::write_failed(format!("cannot start batch transaction: {error}"))
@@ -1346,6 +1721,7 @@ fn process_batch(
                 .map_err(|error| StoreError::write_failed(format!("cannot insert empty line: {error}")))?;
                 state.empty_line_count = state.empty_line_count.saturating_add(1);
                 state.prefix_hasher.update(empty.terminator().as_bytes());
+                state.source_hasher.update(empty.terminator().as_bytes());
                 state.next_offset = empty.next_offset();
                 state.next_line_number = empty.line_number().saturating_add(1);
                 state.report.empty_lines = state.report.empty_lines.saturating_add(1);
@@ -1368,6 +1744,8 @@ fn process_batch(
                     state.record_count = state.record_count.saturating_add(1);
                     state.prefix_hasher.update(record.payload());
                     state.prefix_hasher.update(record.terminator().as_bytes());
+                    state.source_hasher.update(record.payload());
+                    state.source_hasher.update(record.terminator().as_bytes());
                     state.next_offset = record.next_offset();
                     state.next_line_number = next_line_after(&record);
                     state.last_record_hash = Some(r_hash);
@@ -1392,6 +1770,8 @@ fn process_batch(
                     state.record_count = state.record_count.saturating_add(1);
                     state.prefix_hasher.update(record.payload());
                     state.prefix_hasher.update(record.terminator().as_bytes());
+                    state.source_hasher.update(record.payload());
+                    state.source_hasher.update(record.terminator().as_bytes());
                     state.next_offset = record.next_offset();
                     state.next_line_number = next_line_after(&record);
                     state.last_record_hash = Some(r_hash);
@@ -1446,6 +1826,18 @@ fn process_batch(
         }
     }
 
+    if SourceMetadata::from_file(source_probe)? != *expected_source_metadata {
+        return Err(StoreError::source_changed(
+            "source metadata changed during ingestion; refusing to commit batch",
+        ));
+    }
+    if matches!(outcome, BatchOutcome::Completed)
+        && state.source_hasher.finalize() != state.full_source_hash
+    {
+        return Err(StoreError::source_changed(
+            "source content changed during ingestion; refusing to mark complete",
+        ));
+    }
     update_checkpoint(&tx, state)?;
     if matches!(outcome, BatchOutcome::Completed) {
         tx.execute(
@@ -1769,6 +2161,8 @@ fn verify_ingestion(
     let records_count = records.len() as u64;
     let empty_count = empties.len() as u64;
     let checkpoint = read_checkpoint(conn, ingestion_id)?;
+    let source_identity = read_source_identity(conn, ingestion_id)?;
+    let legacy = is_legacy_ingestion(conn, ingestion_id)?;
 
     let mut frames: Vec<StoredFrame> = Vec::with_capacity(records.len() + empties.len());
     for record in records {
@@ -1783,6 +2177,7 @@ fn verify_ingestion(
     let mut expected_line = 1u64;
     let mut expected_record_index = 0u64;
     let mut prefix_hasher = PrefixHasher::new();
+    let mut source_hasher = SourceHasher::new();
     let mut last_record_hash: Option<String> = None;
     let mut invalid_records = 0u64;
     let mut invalid_issue: Option<(Option<String>, Option<String>)> = None;
@@ -1924,6 +2319,8 @@ fn verify_ingestion(
                 }
                 prefix_hasher.update(&record.payload);
                 prefix_hasher.update(record.terminator.as_bytes());
+                source_hasher.update(&record.payload);
+                source_hasher.update(record.terminator.as_bytes());
                 last_record_hash = Some(record.stored_record_hash.clone());
                 expected_offset = record.next_offset;
                 expected_line = if record.terminator == Terminator::None {
@@ -1979,6 +2376,7 @@ fn verify_ingestion(
                     );
                 }
                 prefix_hasher.update(empty.terminator.as_bytes());
+                source_hasher.update(empty.terminator.as_bytes());
                 expected_offset = empty.next_offset;
                 expected_line = empty.line_number.saturating_add(1);
                 last_frame_terminator_none = false;
@@ -2110,6 +2508,66 @@ fn verify_ingestion(
             "ingestion has no checkpoint",
             ingestion_id,
         );
+    }
+
+    match &source_identity {
+        Some(identity) => {
+            if legacy {
+                accumulator.add(
+                    VerifyStatus::MetadataInconsistent,
+                    "SOURCE_IDENTITY_LEGACY_CONFLICT",
+                    "legacy ingestion unexpectedly has a source identity row",
+                    ingestion_id,
+                );
+            }
+            if identity.source_contract != SOURCE_CONTRACT {
+                accumulator.add(
+                    VerifyStatus::MetadataInconsistent,
+                    "SOURCE_IDENTITY_CONTRACT_MISMATCH",
+                    format!(
+                        "source identity contract '{}' is not supported",
+                        identity.source_contract
+                    ),
+                    ingestion_id,
+                );
+            }
+            if identity.source_size != ingestion.initial_source_size {
+                accumulator.add(
+                    VerifyStatus::MetadataInconsistent,
+                    "SOURCE_IDENTITY_SIZE_MISMATCH",
+                    format!(
+                        "source identity size {} differs from initial_source_size {}",
+                        identity.source_size, ingestion.initial_source_size
+                    ),
+                    ingestion_id,
+                );
+            }
+            if !is_prefixed_blake3_hash(&identity.full_source_hash) {
+                accumulator.add(
+                    VerifyStatus::Corrupt,
+                    "SOURCE_IDENTITY_HASH_INVALID",
+                    "source identity full_source_hash is not a blake3 hex digest",
+                    ingestion_id,
+                );
+            }
+            if state == IngestionState::Complete
+                && identity.full_source_hash != source_hasher.finalize()
+            {
+                accumulator.add(
+                    VerifyStatus::Corrupt,
+                    "SOURCE_IDENTITY_HASH_MISMATCH",
+                    "stored full source hash differs from reconstructed complete evidence",
+                    ingestion_id,
+                );
+            }
+        }
+        None if legacy => {}
+        None => accumulator.add(
+            VerifyStatus::MetadataInconsistent,
+            "SOURCE_IDENTITY_MISSING",
+            "non-legacy ingestion has no source identity row",
+            ingestion_id,
+        ),
     }
 
     match state {
@@ -2603,6 +3061,100 @@ mod tests {
     }
 
     #[test]
+    fn resume_rejects_same_size_suffix_change_and_allows_restore() {
+        let dir = tempdir().expect("tempdir");
+        let input = b"{\"a\":1}\n{\"b\":2}\n";
+        let data = dir.path().join("data.jsonl");
+        let (store_path, store) = start_partial(dir.path(), input, 1);
+        drop(store);
+        fs::write(&data, b"{\"a\":1}\n{\"b\":3}\n").expect("same-size suffix mutation");
+        let store = Store::open(&store_path).expect("open");
+        let mut file = open_dataset(dir.path(), "data.jsonl");
+        let size = file.metadata().expect("metadata").len();
+        let error = store
+            .ingest_file(&mut file, size, "data.jsonl", JsonlLimits::default())
+            .expect_err("changed suffix must be rejected");
+        assert_eq!(error.code(), "RESUME_SOURCE_CHANGED");
+        assert_eq!(error.exit_code(), 16);
+        let conn = Connection::open(&store_path).expect("sqlite");
+        let (status, complete, count): (String, i64, i64) = conn
+            .query_row(
+                "SELECT status, complete, (SELECT COUNT(*) FROM records) FROM ingestions",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .expect("state");
+        assert_eq!((status.as_str(), complete, count), ("in_progress", 0, 1));
+        drop(conn);
+
+        // Restoring the original version allows a safe resume; no record is lost or duplicated.
+        fs::write(&data, input).expect("restore original source");
+        let mut file = open_dataset(dir.path(), "data.jsonl");
+        let size = file.metadata().expect("metadata").len();
+        let outcome = store
+            .ingest_file(&mut file, size, "data.jsonl", JsonlLimits::default())
+            .expect("resume original version");
+        assert!(outcome.resumed);
+        assert_eq!(outcome.report.status, IngestStatus::Complete);
+        assert_eq!(outcome.report.records_found, 2);
+        assert_eq!(store.verify().expect("verify").status, VerifyStatus::Intact);
+    }
+
+    #[test]
+    fn modification_during_ingestion_is_detected_and_never_marks_complete() {
+        let dir = tempdir().expect("tempdir");
+        let input = b"{\"a\":1}\n{\"b\":2}\n";
+        fs::write(dir.path().join("data.jsonl"), input).expect("dataset");
+        let store = Store::init(dir.path().join("store.db")).expect("init store");
+        let mut file = open_dataset(dir.path(), "data.jsonl");
+        let size = file.metadata().expect("metadata").len();
+        let data_path = dir.path().join("data.jsonl");
+        let limits = JsonlLimits {
+            read_buffer_bytes: 1,
+            ..JsonlLimits::default()
+        };
+        let mut commits = 0usize;
+        let error = store
+            .ingest_file_inner(&mut file, size, "data.jsonl", limits, 1, |_| {
+                commits += 1;
+                if commits == 1 {
+                    let mut changed = fs::read(&data_path).expect("read source");
+                    let pos = changed
+                        .iter()
+                        .rposition(|byte| *byte == b'2')
+                        .expect("second record digit");
+                    changed[pos] = b'3';
+                    fs::write(&data_path, changed).expect("mutate source during ingestion");
+                }
+                Ok(())
+            })
+            .expect_err("concurrent source mutation must fail");
+        assert_eq!(error.code(), "RESUME_SOURCE_CHANGED");
+        assert_eq!(error.exit_code(), 16);
+        let conn = Connection::open(dir.path().join("store.db")).expect("sqlite");
+        let (status, complete, count): (String, i64, i64) = conn
+            .query_row(
+                "SELECT status, complete, (SELECT COUNT(*) FROM records) FROM ingestions",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .expect("state");
+        assert_eq!((status.as_str(), complete, count), ("in_progress", 0, 1));
+        drop(conn);
+
+        fs::write(&data_path, input).expect("restore original source");
+        let mut file = open_dataset(dir.path(), "data.jsonl");
+        let size = file.metadata().expect("metadata").len();
+        let outcome = store
+            .ingest_file(&mut file, size, "data.jsonl", JsonlLimits::default())
+            .expect("resume restored source");
+        assert!(outcome.resumed);
+        assert_eq!(outcome.report.status, IngestStatus::Complete);
+        assert_eq!(outcome.report.records_found, 2);
+        assert_eq!(store.verify().expect("verify").status, VerifyStatus::Intact);
+    }
+
+    #[test]
     fn resume_rejects_corrupted_record_offset_and_prefix_hash_without_repair() {
         let input = b"{\"a\":1}\n{\"b\":2}\n";
         let dir = tempdir().expect("tempdir");
@@ -2652,5 +3204,68 @@ mod tests {
             .query_row("SELECT prefix_hash FROM checkpoints", [], |row| row.get(0))
             .expect("prefix hash");
         assert_eq!(stored, bogus);
+    }
+
+    #[test]
+    fn source_scan_reports_read_failure_size_change_and_mutation_during_verification() {
+        struct Failing;
+        impl Read for Failing {
+            fn read(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::other("simulated source read failure"))
+            }
+        }
+        let Err(error) = scan_source_identity(&mut Failing, 10, 0) else {
+            panic!("read failure must surface");
+        };
+        assert_eq!(error.code(), "STORE_IO_ERROR");
+        assert_eq!(error.exit_code(), 3);
+
+        let Err(error) = scan_source_identity(&mut &b"short"[..], 10, 0) else {
+            panic!("short source must fail identity verification");
+        };
+        assert_eq!(error.code(), "RESUME_SOURCE_CHANGED");
+        assert_eq!(error.exit_code(), 16);
+
+        let original = vec![b'a'; 20_000];
+        let stored_full = crate::hashing::source_hash(&original);
+        let stored_prefix = crate::hashing::prefix_hash(&original[..8_192]);
+
+        // The reader returns the first chunk from the original version and then
+        // mutates the still-unread suffix before the next read (simulating a
+        // writer changing the source while it is being verified).
+        struct MutatingSource {
+            bytes: Vec<u8>,
+            pos: usize,
+            mutated: bool,
+        }
+        impl Read for MutatingSource {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                if self.pos >= self.bytes.len() {
+                    return Ok(0);
+                }
+                let n = (self.bytes.len() - self.pos).min(buf.len()).min(8_192);
+                buf[..n].copy_from_slice(&self.bytes[self.pos..self.pos + n]);
+                self.pos += n;
+                if !self.mutated {
+                    self.mutated = true;
+                    for byte in &mut self.bytes[12_000..] {
+                        *byte = b'b';
+                    }
+                }
+                Ok(n)
+            }
+        }
+        let mut reader = MutatingSource {
+            bytes: original.clone(),
+            pos: 0,
+            mutated: false,
+        };
+        let scan = scan_source_identity(&mut reader, original.len() as u64, 8_192)
+            .expect("scan mutated source");
+        assert_ne!(scan.full_source_hash, stored_full);
+        let error = check_source_scan(&scan, &stored_prefix, &stored_full)
+            .expect_err("mutated source must fail verification");
+        assert_eq!(error.code(), "RESUME_SOURCE_CHANGED");
+        assert_eq!(error.exit_code(), 16);
     }
 }

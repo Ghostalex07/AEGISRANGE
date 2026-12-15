@@ -1,5 +1,7 @@
 # Fase 3.1 — Informe de endurecimiento de integridad y consistencia
 
+> **Nota posterior (Fase 3.2):** AUDIT3-008 quedó **FIXED** para almacenes nuevos y migrados mediante identidad de fuente completa (`full_source_hash`, `aegis.source.v1`); ver [docs/phase3-2/report.md](../phase3-2/report.md) y ADR-0019. Este informe histórico se conserva.
+
 **Fecha:** 2026-12-15  
 **Alcance:** corregir AUDIT3-001, AUDIT3-002, AUDIT3-003 y AUDIT3-004 de la auditoría independiente de Fase 3; evaluar y corregir los hallazgos secundarios AUDIT3-005, AUDIT3-006 y AUDIT3-007; mantener AUDIT3-008/009 como limitaciones documentadas. Sin Fase 4.
 

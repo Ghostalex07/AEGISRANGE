@@ -286,6 +286,7 @@ fn cli_help_lists_store_subcommands_and_ingest_store_option() {
     let store_help = run(&["store", "--help"]);
     let text = String::from_utf8(store_help.stdout).expect("utf8");
     assert!(text.contains("init"));
+    assert!(text.contains("migrate"));
     assert!(text.contains("verify"));
     assert!(text.contains("inspect"));
     let ingest_help = run(&["ingest", "--help"]);
@@ -401,6 +402,107 @@ fn cli_resume_rejects_deleted_replaced_symlink_and_unreadable_sources() {
         }
         fs::set_permissions(&data, fs::Permissions::from_mode(0o600)).expect("restore perms");
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn cli_legacy_store_requires_explicit_migration_even_read_only() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempdir().expect("tempdir");
+    let root = dir.path().join("root");
+    fs::create_dir(&root).expect("root");
+    fs::write(root.join("data.jsonl"), b"{\"a\":1}\n{\"b\":2}\n").expect("dataset");
+    let store = dir.path().join("legacy.db");
+    let store_text = store.to_str().expect("utf8");
+    assert_eq!(run(&["store", "init", store_text]).status.code(), Some(0));
+    let ing = run(&[
+        "ingest",
+        "--root",
+        root.to_str().unwrap(),
+        "--store",
+        store_text,
+        "--format",
+        "json",
+        "data.jsonl",
+    ]);
+    assert_eq!(ing.status.code(), Some(0), "{ing:?}");
+    let conn = Connection::open(&store).expect("sqlite");
+    conn.execute_batch(
+        "DROP TABLE source_identities;
+         DROP TABLE legacy_source_ingestions;",
+    )
+    .expect("simulate legacy store");
+    drop(conn);
+    fs::set_permissions(&store, fs::Permissions::from_mode(0o444)).expect("read-only store");
+
+    let verify = run(&["store", "verify", store_text, "--format", "json"]);
+    assert_eq!(verify.status.code(), Some(21), "{verify:?}");
+    let report = stdout_json(&verify);
+    assert_eq!(report["status"], "migration_required");
+    assert_eq!(report["issues"][0]["code"], "STORE_MIGRATION_REQUIRED");
+
+    let inspect = run(&["store", "inspect", store_text, "--format", "json"]);
+    assert_eq!(inspect.status.code(), Some(21), "{inspect:?}");
+    assert!(inspect.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&inspect.stderr).contains("STORE_MIGRATION_REQUIRED"));
+
+    let init = run(&["store", "init", store_text]);
+    assert_eq!(init.status.code(), Some(21), "{init:?}");
+    assert!(String::from_utf8_lossy(&init.stderr).contains("STORE_MIGRATION_REQUIRED"));
+
+    let migrate_ro = run(&["store", "migrate", store_text]);
+    assert_eq!(migrate_ro.status.code(), Some(20), "{migrate_ro:?}");
+    assert!(String::from_utf8_lossy(&migrate_ro.stderr).contains("STORE_WRITE_ERROR"));
+
+    let conn = Connection::open(&store).expect("sqlite");
+    let source_tables: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table'
+             AND name IN ('source_identities','legacy_source_ingestions')",
+            [],
+            |row| row.get(0),
+        )
+        .expect("tables");
+    assert_eq!(
+        source_tables, 0,
+        "verify/inspect/init must not write schema"
+    );
+    drop(conn);
+    for suffix in ["", "-wal", "-shm"] {
+        let path = std::path::PathBuf::from(format!("{}{}", store.display(), suffix));
+        if path.exists() {
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o644))
+                .expect("restore permissions");
+        }
+    }
+    let migrate = run(&["store", "migrate", store_text]);
+    assert_eq!(migrate.status.code(), Some(0), "{migrate:?}");
+    assert_eq!(
+        String::from_utf8(migrate.stdout).expect("utf8"),
+        "OK store migrated aegis.store/v1\n"
+    );
+    let idempotent = run(&["store", "migrate", store_text]);
+    assert_eq!(idempotent.status.code(), Some(0), "{idempotent:?}");
+    let verify = run(&["store", "verify", store_text, "--format", "json"]);
+    assert_eq!(verify.status.code(), Some(0), "{verify:?}");
+    let report = stdout_json(&verify);
+    assert_eq!(report["status"], "intact");
+    assert_eq!(report["records_checked"], 2);
+    let inspect = run(&["store", "inspect", store_text, "--format", "json"]);
+    assert_eq!(inspect.status.code(), Some(0), "{inspect:?}");
+    assert_eq!(
+        stdout_json(&inspect)["ingestions"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let conn = Connection::open(&store).expect("sqlite");
+    let records: i64 = conn
+        .query_row("SELECT COUNT(*) FROM records", [], |row| row.get(0))
+        .expect("records");
+    assert_eq!(records, 2, "migration must preserve evidence");
 }
 
 #[test]

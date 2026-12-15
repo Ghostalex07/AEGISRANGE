@@ -35,6 +35,7 @@ pub const EXIT_RESUME_CONFIG_MISMATCH: u8 = 17;
 pub const EXIT_INGESTION_ALREADY_COMPLETE: u8 = 18;
 pub const EXIT_INGESTION_PREVIOUSLY_FAILED: u8 = 19;
 pub const EXIT_STORE_WRITE_ERROR: u8 = 20;
+pub const EXIT_STORE_MIGRATION_REQUIRED: u8 = 21;
 
 const DUPLICATE_KEY_PREFIX: &str = "duplicate JSON object key: ";
 

@@ -9,7 +9,7 @@
 
 > Laboratorio local-first de integridad de telemetría e ingeniería de detección: conserva los bytes exactos de la evidencia, verifica lo que el pipeline observó realmente y localiza la primera etapa donde se rompe la observabilidad o la detección.
 
-**Estado:** Fases 0–3.2 implementadas. **165 tests en verde en local.** La Fase 4 no ha comenzado.
+**Estado:** Fases 0–3.2.1 implementadas. **170 tests en verde en local.** La Fase 4 no ha comenzado.
 
 ---
 
@@ -167,10 +167,10 @@ Contratos: [contrato de integridad](docs/phase3/integrity-contract.md), [esquema
 | 2 / 2.1 | Completada | Ingesta JSONL segura y acotada, raíz FIFO-safe, fallback determinista |
 | 3 | Completada | Almacén SQLite persistente, contrato BLAKE3, checkpoints, resume, `store verify|inspect` |
 | 3.1 | Completada | Hardening de integridad: metadatos, estados/checkpoints, pre-verificación de reanudación, huérfanos, rutas canónicas y esquema |
-| 3.2 | Completada | Identidad de fuente (`full_source_hash`, `aegis.source.v1`), migración legacy segura y profesionalización de GitHub |
+| 3.2 / 3.2.1 | Completada | Identidad de fuente (`full_source_hash`, `aegis.source.v1`); Fase 3.2.1: verificación de hash completo en EOF para todos los estados, detección de huérfanos en todas las tablas, `store migrate` explícito y modelo de confianza documentado |
 | 4+ | No iniciada | Replay, fault injection, diagnóstico, Sigma, collector Linux y calidad/release |
 
-**Tests:** 165 en verde en local (`cargo test --locked`). No se afirma fuzzing, verificación formal ni porcentaje de cobertura.
+**Tests:** 170 en verde en local (`cargo test --locked`). No se afirma fuzzing, verificación formal ni porcentaje de cobertura.
 
 ## Tecnologías
 
@@ -205,6 +205,8 @@ cargo run --locked -- store init /tmp/aegis.db
 cargo run --locked -- ingest --root fixtures/ingest --store /tmp/aegis.db --format json sample.jsonl
 cargo run --locked -- store verify /tmp/aegis.db --format json
 cargo run --locked -- store inspect /tmp/aegis.db --format json
+# Los almacenes legacy requieren migración explícita; verify/inspect nunca migran solos:
+cargo run --locked -- store migrate /tmp/legacy-aegis.db
 ```
 
 ### Códigos de salida
@@ -228,6 +230,7 @@ cargo run --locked -- store inspect /tmp/aegis.db --format json
 | 18 | Ingestión ya completada |
 | 19 | Ingestión fallida previa no reanudable |
 | 20 | Error de escritura del almacén |
+| 21 | Migración de almacén legacy requerida (`store verify`/`inspect`/`init` no migran solos; ejecutar `store migrate`) |
 
 ## Flujos CLI
 
@@ -260,7 +263,8 @@ Grupos: unitarios lib (43), CLI ingest (11), CLI store (9), CLI validate (20), h
 
 - **Arquitectura:** [overview](docs/architecture/overview.md), [Phase 3 design](docs/phase3/design.md), [source identity design](docs/phase3-2/source-identity-design.md)
 - **Investigación:** [docs/research/](docs/research/), [competitive analysis](docs/research/competitive-analysis.md), [originality analysis](docs/research/originality-analysis.md), [research log](docs/research/research-log.md)
-- **ADRs:** [docs/decisions/](docs/decisions/) (ADR-0001…0019), incluidos [ADR-0017](docs/decisions/0017-persistent-evidence-store.md), [ADR-0018](docs/decisions/0018-phase3-1-integrity-hardening.md), [ADR-0019](docs/decisions/0019-source-identity-and-immutability.md)
+- **ADRs:** [docs/decisions/](docs/decisions/) (ADR-0001…0020), incluidos [ADR-0017](docs/decisions/0017-persistent-evidence-store.md), [ADR-0018](docs/decisions/0018-phase3-1-integrity-hardening.md), [ADR-0019](docs/decisions/0019-source-identity-and-immutability.md), [ADR-0020](docs/decisions/0020-explicit-legacy-migration-and-verification-hardening.md)
+- **Hardening Fase 3.2.1:** [informe](docs/phase3-2-1/report.md), [verificación](docs/phase3-2-1/verification-hardening.md), [contrato de migración](docs/phase3-2-1/migration-contract.md), [seguridad](docs/phase3-2-1/security-review.md), [matriz de tests](docs/phase3-2-1/test-matrix.md)
 - **Ingesta:** [Phase 2 design](docs/phase2/ingestion-design.md), [Phase 2.1](docs/phase2-1/report.md)
 - **Persistencia e integridad:** [integrity contract](docs/phase3/integrity-contract.md), [persistence schema](docs/phase3/persistence-schema.md), [checkpoint and resume](docs/phase3/checkpoint-and-resume.md), [Phase 3 report](docs/phase3/report.md), [Phase 3.1 report](docs/phase3-1/report.md)
 - **Seguridad:** [Fase 3](docs/phase3/security-review.md), [Fase 3.2](docs/phase3-2/security-review.md), [Fase 2](docs/phase2/security-review.md)
@@ -290,7 +294,7 @@ No existe todavía release, servicio alojado ni dashboard.
 ## Seguridad y limitaciones
 
 - **No es un sistema de autenticación:** BLAKE3 sin clave detecta corrupción/inconsistencia, no autoría. Un atacante con escritura en SQLite puede reescribir evidencia y hashes coherentemente (AUDIT3-009); MAC/firma/anclaje externo es trabajo futuro.
-- **Identidad de fuente es detección, no snapshot:** el hash completo y los metadatos impiden completar silenciosamente con contenido cambiado, pero no hay snapshot/lease del SO; escrituras concurrentes pueden causar fallo explícito (`RESUME_SOURCE_CHANGED`, 16). Ingestas legacy v1 `in_progress` sin identidad de fuente no se reanudan (`SOURCE_IDENTITY_UNAVAILABLE`, 16).
+- **Identidad de fuente es detección, no snapshot:** el hash completo y los metadatos impiden completar silenciosamente con contenido cambiado, pero no hay snapshot/lease del SO; escrituras concurrentes pueden causar fallo explícito (`RESUME_SOURCE_CHANGED`, 16). Ingestas legacy v1 `in_progress` sin identidad de fuente no se reanudan (`SOURCE_IDENTITY_UNAVAILABLE`, 16). Los almacenes legacy solo se migran con `store migrate` explícito; `verify`/`inspect` devuelven `STORE_MIGRATION_REQUIRED` (21) sin escribir (incluidos ficheros de solo lectura). Los marcadores legacy son metadatos de compatibilidad sin autenticación, no un ancla de confianza frente a un escritor de la base de datos (AUDIT3-009).
 - **Modelo de confianza:** `--root` y `--store` son rutas explícitas confiables del operador; el contenido del dataset y la ruta relativa son no confiables y están acotados. Hardlinks/montajes dentro de la raíz siguen siendo límites del modelo.
 - **Sin confidencialidad en reposo:** SQLite/WAL están en claro; usar permisos del SO/cifrado de disco si se necesita.
 - **Sin red ni ejecución de comandos:** validación/ingesta no ejecutan contenido; `--store` no puede resolver al mismo fichero que el dataset (`STORE_DATASET_CONFLICT`, 3).

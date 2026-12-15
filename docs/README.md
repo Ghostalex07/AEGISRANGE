@@ -9,6 +9,11 @@ English is the primary language for current project documentation. Historical Ph
 - [Phase 3.2 Report](phase3-2/report.md) — source identity/immutability and repository professionalization
 - [Phase 3.2 Source Identity Design](phase3-2/source-identity-design.md)
 - [Phase 3.2 Test Matrix](phase3-2/test-matrix.md)
+- [Phase 3.2.1 Report](phase3-2-1/report.md) — verification and explicit migration hardening
+- [Phase 3.2.1 Verification Hardening](phase3-2-1/verification-hardening.md)
+- [Phase 3.2.1 Migration Contract](phase3-2-1/migration-contract.md)
+- [Phase 3.2.1 Security Review](phase3-2-1/security-review.md)
+- [Phase 3.2.1 Test Matrix](phase3-2-1/test-matrix.md)
 - [Phase 3.2 Security Review](phase3-2/security-review.md)
 
 ## Architecture and roadmap
@@ -53,6 +58,7 @@ All ADRs live in [docs/decisions/](decisions/):
 - [ADR-0017](decisions/0017-persistent-evidence-store.md) — persistent evidence store, hashing and checkpoints
 - [ADR-0018](decisions/0018-phase3-1-integrity-hardening.md) — Phase 3.1 integrity hardening
 - [ADR-0019](decisions/0019-source-identity-and-immutability.md) — Phase 3.2 source identity and immutability
+- [ADR-0020](decisions/0020-explicit-legacy-migration-and-verification-hardening.md) — Phase 3.2.1 explicit legacy migration and verification hardening
 
 ## Ingestion
 
@@ -76,6 +82,7 @@ All ADRs live in [docs/decisions/](decisions/):
 - [Phase 3 test matrix](phase3/test-matrix.md)
 - [Phase 3.1 report](phase3-1/report.md)
 - [Phase 3.2 source identity design](phase3-2/source-identity-design.md)
+- [Phase 3.2.1 explicit legacy migration contract](phase3-2-1/migration-contract.md)
 
 ## Validation and CLI (earlier phases)
 

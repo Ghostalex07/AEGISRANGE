@@ -616,21 +616,13 @@ fn verify_detects_impossible_completion_and_failure_states() {
         .expect("open")
         .verify()
         .expect("verify");
-    assert_eq!(report.status, VerifyStatus::Corrupt);
-    assert_eq!(report.exit_code(), 13);
+    assert_eq!(report.status, VerifyStatus::MetadataInconsistent);
+    assert_eq!(report.exit_code(), 14);
     assert!(
         report
             .issues
             .iter()
             .any(|issue| issue.code == "COMPLETE_CHECKPOINT_NOT_AT_EOF"),
-        "{:?}",
-        report.issues
-    );
-    assert!(
-        report
-            .issues
-            .iter()
-            .any(|issue| issue.code == "SOURCE_IDENTITY_HASH_MISMATCH"),
         "{:?}",
         report.issues
     );
@@ -761,6 +753,227 @@ fn equivalent_logical_paths_do_not_create_duplicate_ingestions() {
 }
 
 #[test]
+fn verify_checks_full_source_hash_for_eof_covering_non_complete_states() {
+    let zeros = format!("blake3:{}", "0".repeat(64));
+
+    let dir = tempdir().expect("tempdir");
+    let (store, store_path) = setup_complete_store(dir.path());
+    drop(store);
+    let conn = Connection::open(&store_path).expect("sqlite");
+    conn.execute(
+        "UPDATE ingestions SET status='in_progress', complete=0, failure_code=NULL, failure_message=NULL",
+        [],
+    )
+    .expect("mark in progress at EOF");
+    conn.execute(
+        "UPDATE source_identities SET full_source_hash = ?1",
+        [zeros.as_str()],
+    )
+    .expect("corrupt full source hash");
+    drop(conn);
+    let report = Store::open(&store_path)
+        .expect("open")
+        .verify()
+        .expect("verify");
+    assert_eq!(report.status, VerifyStatus::Corrupt);
+    assert_eq!(report.exit_code(), 13);
+    assert!(
+        report
+            .issues
+            .iter()
+            .any(|issue| issue.code == "SOURCE_IDENTITY_HASH_MISMATCH"),
+        "{:?}",
+        report.issues
+    );
+    let conn = Connection::open(&store_path).expect("sqlite");
+    let stored: String = conn
+        .query_row(
+            "SELECT full_source_hash FROM source_identities",
+            [],
+            |row| row.get(0),
+        )
+        .expect("stored hash");
+    assert_eq!(stored, zeros, "verify must not repair source identity");
+
+    // Non-Complete EOF-covering state: failed ingestion whose persisted frames
+    // include the entire source (last invalid record without terminator).
+    let dir = tempdir().expect("tempdir");
+    let root = dir.path().join("root");
+    fs::create_dir_all(&root).expect("root");
+    fs::write(root.join("data.jsonl"), b"{\"x\":\"\xff\"}").expect("invalid EOF dataset");
+    let store_path = dir.path().join("store.db");
+    let store = init_store(&store_path);
+    let outcome =
+        ingest(&store, &root, "data.jsonl", JsonlLimits::default()).expect("failed ingest");
+    assert_eq!(outcome.report.status, IngestStatus::Failed);
+    drop(store);
+    let conn = Connection::open(&store_path).expect("sqlite");
+    let (state, cp_offset, initial): (String, i64, i64) = conn
+        .query_row(
+            "SELECT i.status, c.next_offset, i.initial_source_size
+             FROM ingestions i JOIN checkpoints c USING(ingestion_id)",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .expect("state");
+    assert_eq!(state, "failed");
+    assert_eq!(cp_offset, initial, "failed ingestion covers full source");
+    conn.execute(
+        "UPDATE source_identities SET full_source_hash = ?1",
+        [zeros.as_str()],
+    )
+    .expect("corrupt failed full source hash");
+    drop(conn);
+    let report = Store::open(&store_path)
+        .expect("open")
+        .verify()
+        .expect("verify");
+    assert_eq!(report.status, VerifyStatus::Corrupt);
+    assert!(
+        report
+            .issues
+            .iter()
+            .any(|issue| issue.code == "SOURCE_IDENTITY_HASH_MISMATCH"),
+        "{:?}",
+        report.issues
+    );
+
+    // Genuinely incomplete checkpoint must not be misclassified as EOF-covering.
+    let dir = tempdir().expect("tempdir");
+    let root = dir.path().join("root");
+    fs::create_dir_all(&root).expect("root");
+    fs::write(root.join("data.jsonl"), b"{}\n123456\n").expect("partial dataset");
+    let store_path = dir.path().join("store.db");
+    let store = init_store(&store_path);
+    let limits = JsonlLimits {
+        max_record_bytes: 4,
+        ..JsonlLimits::default()
+    };
+    ingest(&store, &root, "data.jsonl", limits).expect("partial ingest");
+    drop(store);
+    let report = Store::open(&store_path)
+        .expect("open")
+        .verify()
+        .expect("verify");
+    assert_eq!(report.status, VerifyStatus::Intact, "{:?}", report.issues);
+}
+
+#[test]
+fn verify_detects_orphan_source_identity_and_legacy_tables() {
+    let zero = format!("blake3:{}", "0".repeat(64));
+    let cases: &[(&str, &[&str])] = &[
+        ("source_only", &["ORPHAN_SOURCE_IDENTITIES"]),
+        ("legacy_only", &["ORPHAN_LEGACY_INGESTIONS"]),
+        (
+            "both",
+            &["ORPHAN_SOURCE_IDENTITIES", "ORPHAN_LEGACY_INGESTIONS"],
+        ),
+    ];
+    for (name, expected_codes) in cases {
+        let dir = tempdir().expect("tempdir");
+        let (store, store_path) = setup_complete_store(dir.path());
+        drop(store);
+        let conn = Connection::open(&store_path).expect("sqlite");
+        conn.execute("PRAGMA foreign_keys = OFF", []).expect("off");
+        if *name != "legacy_only" {
+            conn.execute(
+                "INSERT INTO source_identities(ingestion_id, source_contract, full_source_hash, source_size)
+                 VALUES ('ing_orphan_source', 'aegis.source.v1', ?1, 0)",
+                [zero.as_str()],
+            )
+            .expect("orphan source identity");
+        }
+        if *name != "source_only" {
+            conn.execute(
+                "INSERT INTO legacy_source_ingestions(ingestion_id) VALUES ('ing_orphan_legacy')",
+                [],
+            )
+            .expect("orphan legacy marker");
+        }
+        drop(conn);
+        let report = Store::open(&store_path)
+            .expect("open")
+            .verify()
+            .expect("verify");
+        assert_eq!(report.status, VerifyStatus::MetadataInconsistent, "{name}");
+        assert_eq!(report.exit_code(), 14, "{name}");
+        for code in *expected_codes {
+            assert!(
+                report.issues.iter().any(|issue| issue.code == *code),
+                "{name}: missing {code}: {:?}",
+                report.issues
+            );
+        }
+        let conn = Connection::open(&store_path).expect("sqlite");
+        let orphan_sources: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM source_identities WHERE ingestion_id='ing_orphan_source'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("count source orphan");
+        let orphan_legacy: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM legacy_source_ingestions WHERE ingestion_id='ing_orphan_legacy'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("count legacy orphan");
+        assert_eq!(
+            orphan_sources + orphan_legacy,
+            if *name == "both" { 2 } else { 1 }
+        );
+        drop(conn);
+    }
+}
+
+#[test]
+fn legacy_marker_tampering_is_detected_or_limited_consistently() {
+    let dir = tempdir().expect("tempdir");
+    let (store, store_path) = setup_complete_store(dir.path());
+    drop(store);
+    let conn = Connection::open(&store_path).expect("sqlite");
+    conn.execute("DELETE FROM source_identities", [])
+        .expect("delete identity only");
+    drop(conn);
+    let report = Store::open(&store_path)
+        .expect("open")
+        .verify()
+        .expect("verify");
+    assert_eq!(report.status, VerifyStatus::MetadataInconsistent);
+    assert!(
+        report
+            .issues
+            .iter()
+            .any(|issue| issue.code == "SOURCE_IDENTITY_MISSING")
+    );
+
+    // Documented AUDIT3-009 limitation: an unauthenticated database writer can
+    // add a legacy row together with deleting the source identity; this is
+    // consistency metadata, not authenticated provenance.
+    let dir = tempdir().expect("tempdir");
+    let (store, store_path) = setup_complete_store(dir.path());
+    drop(store);
+    let conn = Connection::open(&store_path).expect("sqlite");
+    let ingestion_id: String = conn
+        .query_row("SELECT ingestion_id FROM ingestions", [], |row| row.get(0))
+        .expect("id");
+    conn.execute(
+        "INSERT INTO legacy_source_ingestions(ingestion_id) VALUES (?1)",
+        [ingestion_id.as_str()],
+    )
+    .expect("insert legacy marker");
+    conn.execute("DELETE FROM source_identities", [])
+        .expect("delete source identity");
+    drop(conn);
+    let report = Store::open(&store_path)
+        .expect("open")
+        .verify()
+        .expect("verify");
+    assert_eq!(report.status, VerifyStatus::Intact, "{:?}", report.issues);
+}
+
+#[test]
 fn store_init_rejects_structurally_malformed_schema() {
     let dir = tempdir().expect("tempdir");
     let store_path = dir.path().join("bad.db");
@@ -857,7 +1070,27 @@ fn legacy_store_migrates_evidence_and_blocks_resume_without_source_identity() {
     .expect("simulate v1 schema without source identity tables");
     drop(conn);
 
-    let store = Store::open(&store_path).expect("migrate legacy store");
+    let error = Store::open(&store_path).expect_err("legacy store must require explicit migration");
+    assert_eq!(error.code(), "STORE_MIGRATION_REQUIRED");
+    assert_eq!(error.exit_code(), 21);
+    let error =
+        Store::init(&store_path).expect_err("init must not implicitly migrate legacy store");
+    assert_eq!(error.code(), "STORE_MIGRATION_REQUIRED");
+    let conn = Connection::open(&store_path).expect("sqlite");
+    let source_tables: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table'
+             AND name IN ('source_identities','legacy_source_ingestions')",
+            [],
+            |row| row.get(0),
+        )
+        .expect("source tables");
+    assert_eq!(source_tables, 0, "verify/init must not migrate implicitly");
+    drop(conn);
+
+    Store::migrate(&store_path).expect("explicit migration");
+    Store::migrate(&store_path).expect("migration is idempotent");
+    let store = Store::open(&store_path).expect("open migrated store");
     let report = store.verify().expect("verify migrated legacy evidence");
     assert_eq!(report.status, VerifyStatus::Intact, "{:?}", report.issues);
     assert_eq!(report.records_checked, 2);
@@ -916,7 +1149,10 @@ fn legacy_in_progress_ingestion_without_source_identity_is_not_resumed() {
     .expect("simulate legacy partial");
     drop(conn);
 
-    let store = Store::open(&store_path).expect("migrate legacy partial store");
+    let error = Store::open(&store_path).expect_err("legacy partial requires explicit migration");
+    assert_eq!(error.code(), "STORE_MIGRATION_REQUIRED");
+    Store::migrate(&store_path).expect("explicit migration of legacy partial store");
+    let store = Store::open(&store_path).expect("open migrated legacy partial store");
     assert_eq!(
         store.verify().expect("verify legacy partial").status,
         VerifyStatus::Intact
@@ -953,6 +1189,8 @@ fn partial_migration_state_is_rejected_without_losing_evidence() {
     drop(conn);
     let error = Store::open(&store_path).expect_err("partial migration must fail closed");
     assert_eq!(error.code(), "STORE_CORRUPT");
+    let error = Store::migrate(&store_path).expect_err("migrate must reject partial state");
+    assert_eq!(error.code(), "STORE_CORRUPT");
     let conn = Connection::open(&store_path).expect("sqlite");
     let records: i64 = conn
         .query_row("SELECT COUNT(*) FROM records", [], |row| row.get(0))
@@ -976,7 +1214,10 @@ fn failed_source_identity_migration_can_be_retried_without_losing_evidence() {
     .expect("simulate legacy schema");
     drop(conn);
     fs::set_permissions(&store_path, fs::Permissions::from_mode(0o444)).expect("read-only store");
-    let result = Store::open(&store_path);
+    let open_error = Store::open(&store_path).expect_err("verify/open legacy must not write");
+    assert_eq!(open_error.code(), "STORE_MIGRATION_REQUIRED");
+    assert_eq!(open_error.exit_code(), 21);
+    let result = Store::migrate(&store_path);
     assert!(
         result.is_err(),
         "migration must not silently succeed read-only"
@@ -1006,7 +1247,8 @@ fn failed_source_identity_migration_can_be_retried_without_losing_evidence() {
                 .expect("restore permissions");
         }
     }
-    let store = Store::open(&store_path).expect("retry migration after fixing permissions");
+    Store::migrate(&store_path).expect("retry migration after fixing permissions");
+    let store = Store::open(&store_path).expect("open after migration");
     assert_eq!(store.verify().expect("verify").status, VerifyStatus::Intact);
     let conn = Connection::open(&store_path).expect("sqlite");
     let legacy: i64 = conn

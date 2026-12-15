@@ -22,8 +22,9 @@ Repository: https://github.com/Ghostalex07/AEGISRANGE/security/advisories/new
 
 ## Known security limitations (documented, not hidden)
 
-- **AUDIT3-009 / authenticity:** unkeyed BLAKE3 verifies consistency/corruption, not authorship. An attacker with SQLite write access can rewrite evidence, checkpoints and hashes consistently. No MAC, signature or external anchor is implemented yet.
+- **AUDIT3-009 / authenticity:** unkeyed BLAKE3 verifies consistency/corruption, not authorship. An attacker with SQLite write access can rewrite evidence, checkpoints, source identity hashes and the `legacy_source_ingestions` compatibility marker consistently. No MAC, signature or external anchor is implemented yet. Legacy markers are unauthenticated compatibility metadata, not a trust anchor against a database writer.
 - **AUDIT3-008 / source immutability:** Phase 3.2 prevents silent version mixing on resume/completion using `full_source_hash` and metadata checks, but it is **not** an OS snapshot or lease. Concurrent modification can cause an explicit failure; it is not prevented at the filesystem level. Legacy in-progress ingestions without source identity are non-resumable.
+- **Legacy migration:** `store verify`/`inspect`/`init` never migrate legacy stores; they return `STORE_MIGRATION_REQUIRED` (exit 21) without writing (including read-only files). Migration requires explicit `store migrate`, which validates the core schema before DDL and uses one additive transaction. Legacy complete evidence remains internally verifiable but does not carry retroactive source-identity proof; legacy in-progress ingestions are non-resumable.
 - **At rest:** SQLite and WAL files are plaintext; rely on OS permissions and full-disk encryption as appropriate.
 - **Path limits:** hardlinks and mounts inside a trusted dataset root are outside the path confinement model.
 - **Tooling:** `cargo-audit`, `cargo-deny`, `gitleaks` and `trivy` were not installed in the local development environment and have not been run here; CI runs the core Rust checks but not external security scanners yet.
@@ -32,7 +33,9 @@ Repository: https://github.com/Ghostalex07/AEGISRANGE/security/advisories/new
 ## Security-relevant documentation
 
 - [Independent audit and resolutions](docs/audits/PHASE3-INDEPENDENT-AUDIT.md)
+- [Phase 3.2.1 security review](docs/phase3-2-1/security-review.md)
 - [Phase 3.2 security review](docs/phase3-2/security-review.md)
+- [Phase 3.2.1 migration contract](docs/phase3-2-1/migration-contract.md)
 - [Source identity design](docs/phase3-2/source-identity-design.md)
 - [Phase 3 security review](docs/phase3/security-review.md)
 - [ADR-0019 source identity](docs/decisions/0019-source-identity-and-immutability.md)

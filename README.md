@@ -9,7 +9,7 @@
 
 > Local-first telemetry integrity and detection engineering lab — preserve exact evidence bytes, verify what the pipeline actually observed, and locate the first stage where observability or detection breaks.
 
-**Status:** Phases 0–3.2 implemented. **165 tests passing locally.** Phase 4 has not started.
+**Status:** Phases 0–3.2.1 implemented. **170 tests passing locally.** Phase 4 has not started.
 
 ---
 
@@ -186,10 +186,10 @@ Detailed contracts: [integrity contract](docs/phase3/integrity-contract.md), [pe
 | 2 / 2.1 | Completed | Safe bounded JSONL ingestion, duplicate/depth handling, FIFO-safe root, deterministic fallback tests |
 | 3 | Completed | Persistent SQLite evidence store, BLAKE3 contract, checkpoints, resume, `store verify|inspect` |
 | 3.1 | Completed | Integrity hardening: metadata binding, state/checkpoint invariants, resume pre-verification, orphan detection, schema/canonical-path guards |
-| 3.2 | Completed | Source identity (`full_source_hash`, `aegis.source.v1`), migration-safe legacy handling, GitHub professionalization |
+| 3.2 / 3.2.1 | Completed | Source identity (`full_source_hash`, `aegis.source.v1`); Phase 3.2.1 verification/migration hardening: EOF source-hash checks for all states, orphan detection in all tables, explicit `store migrate`, trust-model documentation |
 | 4+ | Not started | Replay/fault injection/diagnosis/Sigma/Linux collector/release quality phases |
 
-**Tests:** 165 passing locally (`cargo test --locked`): 43 library unit tests and integration suites for CLI, hashing, ingestion, store and validation. No fuzzing, formal verification or coverage percentage is claimed.
+**Tests:** 170 passing locally (`cargo test --locked`): 44 library unit tests and integration suites for CLI, hashing, ingestion, store and validation. No fuzzing, formal verification or coverage percentage is claimed.
 
 ---
 
@@ -251,6 +251,8 @@ cargo run --locked -- store init /tmp/aegis.db
 cargo run --locked -- ingest --root fixtures/ingest --store /tmp/aegis.db --format json sample.jsonl
 cargo run --locked -- store verify /tmp/aegis.db --format json
 cargo run --locked -- store inspect /tmp/aegis.db --format json
+# Legacy v3.1/v3.2 stores require explicit migration; verify/inspect never migrate implicitly:
+cargo run --locked -- store migrate /tmp/legacy-aegis.db
 ```
 
 Example store verification result:
@@ -280,6 +282,7 @@ Example store verification result:
 | 18 | Ingestion already complete |
 | 19 | Previous ingestion failed and is not resumable |
 | 20 | Store write error |
+| 21 | Legacy store migration required (`store verify`/`inspect`/`init` do not auto-migrate; run `store migrate`) |
 
 ---
 
@@ -334,7 +337,8 @@ The central English index is [docs/README.md](docs/README.md). Key entry points:
 
 - **Architecture and overview:** [docs/architecture/overview.md](docs/architecture/overview.md), [Phase 3 design](docs/phase3/design.md), [source identity design](docs/phase3-2/source-identity-design.md)
 - **Research and prior art:** [docs/research/](docs/research/), [competitive analysis](docs/research/competitive-analysis.md), [originality analysis](docs/research/originality-analysis.md), [Rust ecosystem](docs/research/rust-ecosystem.md), [research log](docs/research/research-log.md)
-- **Architecture Decision Records:** [docs/decisions/](docs/decisions/) (ADR-0001…0019), including [ADR-0017 store](docs/decisions/0017-persistent-evidence-store.md), [ADR-0018 Phase 3.1](docs/decisions/0018-phase3-1-integrity-hardening.md), [ADR-0019 source identity](docs/decisions/0019-source-identity-and-immutability.md)
+- **Architecture Decision Records:** [docs/decisions/](docs/decisions/) (ADR-0001…0020), including [ADR-0017 store](docs/decisions/0017-persistent-evidence-store.md), [ADR-0018 Phase 3.1](docs/decisions/0018-phase3-1-integrity-hardening.md), [ADR-0019 source identity](docs/decisions/0019-source-identity-and-immutability.md), [ADR-0020 explicit migration](docs/decisions/0020-explicit-legacy-migration-and-verification-hardening.md)
+- **Phase 3.2.1 hardening:** [report](docs/phase3-2-1/report.md), [verification hardening](docs/phase3-2-1/verification-hardening.md), [migration contract](docs/phase3-2-1/migration-contract.md), [security review](docs/phase3-2-1/security-review.md), [test matrix](docs/phase3-2-1/test-matrix.md)
 - **Ingestion:** [Phase 2 design](docs/phase2/ingestion-design.md), [Phase 2.1 hardening](docs/phase2-1/report.md)
 - **Persistence and integrity:** [integrity contract](docs/phase3/integrity-contract.md), [persistence schema](docs/phase3/persistence-schema.md), [checkpoint and resume](docs/phase3/checkpoint-and-resume.md), [Phase 3 report](docs/phase3/report.md), [Phase 3.1 report](docs/phase3-1/report.md)
 - **Security reviews:** [Phase 3 security review](docs/phase3/security-review.md), [Phase 3.1 security review](docs/phase3-1/report.md), [Phase 3.2 security review](docs/phase3-2/security-review.md), [Phase 2 security review](docs/phase2/security-review.md)
@@ -368,7 +372,7 @@ No release artifact, hosted service or dashboard exists yet.
 ## Security considerations and limitations
 
 - **Not an authentication system:** unkeyed BLAKE3 detects corruption/inconsistency, not authorship. An attacker with write access to the SQLite store can rewrite evidence and hashes consistently (AUDIT3-009). MAC/signature or external anchoring is future work.
-- **Source identity is detection, not a snapshot:** full source hashing and metadata checks prevent silent completion on changed content, but there is no OS snapshot/lease; concurrent writes may cause explicit failure (`RESUME_SOURCE_CHANGED`, 16). Legacy v1 in-progress ingestions without source identity cannot be resumed (`SOURCE_IDENTITY_UNAVAILABLE`, 16).
+- **Source identity is detection, not a snapshot:** full source hashing and metadata checks prevent silent completion on changed content, but there is no OS snapshot/lease; concurrent writes may cause explicit failure (`RESUME_SOURCE_CHANGED`, 16). Legacy v1 in-progress ingestions without source identity cannot be resumed (`SOURCE_IDENTITY_UNAVAILABLE`, 16). Legacy stores are migrated only via explicit `store migrate`; verify/inspect on a legacy store return `STORE_MIGRATION_REQUIRED` (21) without writing (including read-only files). Legacy markers are unauthenticated compatibility metadata, not a trust anchor against a database writer (AUDIT3-009).
 - **Trust model:** the `--root` directory and `--store` path are explicit operator-trusted paths; dataset content and relative paths are untrusted and bounds-checked. Hardlinks/mounts inside the root remain trust-boundary limits.
 - **No confidentiality at rest:** SQLite/WAL files are plaintext; rely on OS permissions/disk encryption if needed.
 - **No network / no command execution:** validation and ingestion do not execute dataset content. The CLI opens only local files; `--store` must not resolve to the same file as the dataset (`STORE_DATASET_CONFLICT`, 3).

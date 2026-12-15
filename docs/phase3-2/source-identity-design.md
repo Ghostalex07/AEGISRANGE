@@ -86,7 +86,9 @@ sequenceDiagram
 
 ## 5. Storage migration
 
-Additive migration in `Store::open`/`init`/`open_connection` (`ensure_source_identity_schema`):
+> **Updated in Phase 3.2.1 (ADR-0020):** migration is now explicit only via `store migrate` / `Store::migrate`; `open`/`init`/`verify`/`inspect` never write migration tables and return `STORE_MIGRATION_REQUIRED` (exit 21) for legacy stores. The steps below describe the migration transaction executed by `Store::migrate`. See `docs/phase3-2-1/migration-contract.md`.
+
+Additive migration transaction (`migrate_source_identity_schema`, previously invoked implicitly in Phase 3.2):
 
 1. If `schema_meta` is missing or incompatible, no tables are created (malformed foreign databases are left untouched and rejected by `load_meta`).
 2. Validate core schema structure before writing.

@@ -87,6 +87,13 @@ enum StoreCommand {
         store: PathBuf,
     },
 
+    /// Explicitly migrate a legacy store to the current source identity schema
+    Migrate {
+        /// Path to the existing SQLite store file
+        #[arg(value_name = "STORE")]
+        store: PathBuf,
+    },
+
     /// Verify stored evidence, metadata and checkpoints
     Verify {
         /// Path to the SQLite store file
@@ -309,6 +316,16 @@ fn run_store_command(
         StoreCommand::Init { store } => match Store::init(&store) {
             Ok(_) => {
                 let rendered = format!("OK store {STORE_SCHEMA_VERSION}\n");
+                write_rendered_output(stdout, stderr, EXIT_OK, &rendered)
+            }
+            Err(error) => {
+                let _ = write_validation_error(stderr, error.code(), &error.to_string());
+                error.exit_code()
+            }
+        },
+        StoreCommand::Migrate { store } => match Store::migrate(&store) {
+            Ok(()) => {
+                let rendered = format!("OK store migrated {STORE_SCHEMA_VERSION}\n");
                 write_rendered_output(stdout, stderr, EXIT_OK, &rendered)
             }
             Err(error) => {
@@ -618,6 +635,7 @@ fn render_verify_report(format: OutputFormat, report: &VerifyReport) -> io::Resu
                 crate::store::VerifyStatus::MetadataInconsistent => "metadata_inconsistent",
                 crate::store::VerifyStatus::CheckpointInvalid => "checkpoint_invalid",
                 crate::store::VerifyStatus::IncompatibleVersion => "incompatible_version",
+                crate::store::VerifyStatus::MigrationRequired => "migration_required",
                 crate::store::VerifyStatus::StorageAccessError => "storage_access_error",
             };
             let mut rendered = String::new();

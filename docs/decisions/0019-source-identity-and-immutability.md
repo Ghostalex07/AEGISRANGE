@@ -1,7 +1,9 @@
 # ADR-0019 — Source Identity and Resume Immutability (Phase 3.2)
 
+> **Update (Phase 3.2.1, ADR-0020):** legacy classification is explicitly unauthenticated compatibility metadata, not an authenticated trust anchor (AUDIT3-009). Legacy migration is now explicit via `store migrate`; `verify`/`inspect`/`open`/`init` never migrate implicitly and return `STORE_MIGRATION_REQUIRED` (21) for legacy stores. EOF-covering non-complete evidence is checked against `full_source_hash`; orphan checks cover all five child tables. See `docs/phase3-2-1/` and ADR-0020.
+
 - **Date:** 2026-12-15
-- **Status:** accepted
+- **Status:** accepted (updated by Phase 3.2.1 / ADR-0020)
 - **Resolves:** AUDIT3-008 for new and migrated stores (legacy in-progress ingestions are explicitly non-resumable).
 - **Related:** ADR-0017, ADR-0018, `docs/phase3-2/source-identity-design.md`, `docs/phase3-2/security-review.md`.
 

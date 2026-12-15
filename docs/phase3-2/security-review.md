@@ -30,7 +30,7 @@ Conditional aspects and limits:
 - Migration runs in one transaction; failed migration on a read-only store creates neither table and preserves evidence; retry after permissions are fixed succeeds.
 - Partial migration state (only one table present) fails closed as `STORE_CORRUPT`; no silent recreation/overwrite.
 - Migration refuses to create tables in databases whose `schema_meta` is missing/incompatible or whose core schema is malformed; this prevents writing into arbitrary SQLite files.
-- Legacy marker table prevents a new ingestion from silently downgrading by deleting its source identity row: only IDs recorded during migration are accepted as legacy.
+- **Corrected in Phase 3.2.1:** legacy markers are unauthenticated compatibility metadata, not a cryptographic trust anchor. Deleting a new ingestion's source identity row alone is detected (`SOURCE_IDENTITY_MISSING`, 14); however, a database writer can insert its ID into `legacy_source_ingestions` and delete the identity row, after which verification treats it as legacy. This is within the documented AUDIT3-009 database-write limitation, not authenticated downgrade prevention. See `docs/phase3-2-1/security-review.md`.
 
 ## 4. Threats covered
 

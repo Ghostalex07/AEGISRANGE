@@ -3,6 +3,8 @@
 **Date:** 2026-12-15
 **Scope:** Resolve AUDIT3-008 with a precise source identity contract, keep AUDIT3-009 documented separately, professionalize the public repository. Phase 4 not started.
 
+> **Update Phase 3.2.1:** verification/migration findings AUDIT32-001…005 from `docs/audits/PHASE32-INDEPENDENT-AUDIT.md` are addressed in `docs/phase3-2-1/report.md`: EOF full-source hash check for all EOF-covering states, orphan checks in all child tables, explicit `store migrate` (`STORE_MIGRATION_REQUIRED`, exit 21; verify/inspect never migrate), and corrected legacy-marker trust wording. Total tests: 170.
+
 ## 1. Overall status
 
 **PASS.** Source identity and resume immutability implemented and tested; 165 tests pass; documentation and GitHub presentation updated; repository public with CI and metadata.
@@ -23,7 +25,7 @@ See `source-identity-design.md`, `security-review.md`, ADR-0019.
 - `src/hashing.rs`: `SOURCE_CONTRACT = "aegis.source.v1"`, `SourceHasher`, `source_hash` with domain `aegis.raw.source.v1\0`.
 - `src/store.rs`:
   - Additive tables `source_identities` and `legacy_source_ingestions`; schema validation covers both (columns, PK, FK, CHECK).
-  - Transactional idempotent migration in `Store::open`/`init`/`open_connection`: creates both tables and records existing ingestion IDs as legacy; partial migration fails closed; malformed foreign databases are not modified.
+  - Transactional idempotent migration: **Phase 3.2.1 update — explicit only via `Store::migrate` / `store migrate`; `open`/`init`/`verify`/`inspect` no longer auto-migrate and return `STORE_MIGRATION_REQUIRED` (exit 21)**. Migration creates both tables and records existing ingestion IDs as legacy; partial migration fails closed; malformed foreign databases are not modified.
   - `hash_new_source` streams full source before initial transaction (bounded 8 KiB buffer) and verifies metadata before/after; new ingestion inserts source identity row atomically with ingestion/checkpoint.
   - `IngestState.source_hasher` updated over every processed byte; `process_batch` checks descriptor metadata before commit and compares processed source hash at EOF before marking complete.
   - Resume validates stored evidence/checkpoint (Phase 3.1) and source identity row (legacy partial → `SOURCE_IDENTITY_UNAVAILABLE` 16), streams full source checking prefix and full hash, then seeks and continues.

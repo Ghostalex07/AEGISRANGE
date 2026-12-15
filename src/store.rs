@@ -10,7 +10,8 @@ use crate::validation::{
     EXIT_INGESTION_ALREADY_COMPLETE, EXIT_INGESTION_PREVIOUSLY_FAILED,
     EXIT_INTEGRITY_CHECKPOINT_INVALID, EXIT_INTEGRITY_METADATA_INCONSISTENT, EXIT_IO,
     EXIT_RESUME_CONFIG_MISMATCH, EXIT_RESUME_SOURCE_CHANGED, EXIT_STORE_CORRUPT,
-    EXIT_STORE_INCOMPATIBLE_VERSION, EXIT_STORE_WRITE_ERROR, EXIT_TOO_LARGE,
+    EXIT_STORE_INCOMPATIBLE_VERSION, EXIT_STORE_MIGRATION_REQUIRED, EXIT_STORE_WRITE_ERROR,
+    EXIT_TOO_LARGE,
 };
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params};
 use serde::Serialize;
@@ -195,6 +196,7 @@ pub enum VerifyStatus {
     MetadataInconsistent,
     CheckpointInvalid,
     IncompatibleVersion,
+    MigrationRequired,
     StorageAccessError,
 }
 
@@ -206,7 +208,8 @@ impl VerifyStatus {
             Self::CheckpointInvalid => 2,
             Self::Corrupt => 3,
             Self::IncompatibleVersion => 4,
-            Self::StorageAccessError => 5,
+            Self::MigrationRequired => 5,
+            Self::StorageAccessError => 6,
         }
     }
 
@@ -217,6 +220,7 @@ impl VerifyStatus {
             Self::Corrupt => EXIT_STORE_CORRUPT,
             Self::MetadataInconsistent => EXIT_INTEGRITY_METADATA_INCONSISTENT,
             Self::CheckpointInvalid => EXIT_INTEGRITY_CHECKPOINT_INVALID,
+            Self::MigrationRequired => EXIT_STORE_MIGRATION_REQUIRED,
             Self::StorageAccessError => EXIT_IO,
         }
     }
@@ -253,6 +257,7 @@ impl VerifyReport {
             ),
             StoreError::Corrupt { .. } => (VerifyStatus::Corrupt, None, None),
             StoreError::InvalidCheckpoint { .. } => (VerifyStatus::CheckpointInvalid, None, None),
+            StoreError::MigrationRequired { .. } => (VerifyStatus::MigrationRequired, None, None),
             StoreError::NotInitialized { .. }
             | StoreError::Io { .. }
             | StoreError::WriteFailed { .. }
@@ -294,6 +299,8 @@ pub enum StoreError {
     },
     #[error("{message}")]
     Corrupt { message: String },
+    #[error("{message}")]
+    MigrationRequired { message: String },
     #[error("{message}")]
     InvalidCheckpoint { message: String },
     #[error("{message}")]
@@ -373,6 +380,7 @@ impl StoreError {
             Self::Io { .. } => "STORE_IO_ERROR",
             Self::IncompatibleVersion { .. } => "STORE_INCOMPATIBLE_VERSION",
             Self::Corrupt { .. } => "STORE_CORRUPT",
+            Self::MigrationRequired { .. } => "STORE_MIGRATION_REQUIRED",
             Self::InvalidCheckpoint { .. } => "INTEGRITY_CHECKPOINT_INVALID",
             Self::SourceChanged { .. } => "RESUME_SOURCE_CHANGED",
             Self::ConfigMismatch { .. } => "INGESTION_CONFIG_MISMATCH",
@@ -391,6 +399,7 @@ impl StoreError {
             Self::NotInitialized { .. } | Self::Io { .. } => EXIT_IO,
             Self::IncompatibleVersion { .. } => EXIT_STORE_INCOMPATIBLE_VERSION,
             Self::Corrupt { .. } => EXIT_STORE_CORRUPT,
+            Self::MigrationRequired { .. } => EXIT_STORE_MIGRATION_REQUIRED,
             Self::InvalidCheckpoint { .. } => EXIT_INTEGRITY_CHECKPOINT_INVALID,
             Self::SourceChanged { .. } => EXIT_RESUME_SOURCE_CHANGED,
             Self::ConfigMismatch { .. } => EXIT_RESUME_CONFIG_MISMATCH,
@@ -465,7 +474,6 @@ impl Store {
         };
         apply_pragmas(&conn)?;
         if existed {
-            ensure_source_identity_schema(&conn)?;
             load_meta(&conn)?;
             return Ok(Self {
                 path: path.to_path_buf(),
@@ -480,6 +488,7 @@ impl Store {
         tx.commit().map_err(|error| {
             StoreError::write_failed(format!("cannot commit store schema: {error}"))
         })?;
+        load_meta(&conn)?;
         Ok(Self {
             path: path.to_path_buf(),
         })
@@ -495,11 +504,28 @@ impl Store {
         let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
             .map_err(|error| StoreError::io(format!("cannot open store: {error}")))?;
         apply_pragmas(&conn)?;
-        ensure_source_identity_schema(&conn)?;
         load_meta(&conn)?;
         Ok(Self {
             path: path.to_path_buf(),
         })
+    }
+
+    /// Explicitly migrates an existing legacy store to the current source
+    /// identity schema. This is the only operation that adds migration tables;
+    /// `open`, `verify` and `inspect` never migrate implicitly.
+    pub fn migrate(path: impl AsRef<Path>) -> Result<(), StoreError> {
+        let path = path.as_ref();
+        if !path.exists() {
+            return Err(StoreError::NotInitialized {
+                message: format!("store does not exist: {}", path.display()),
+            });
+        }
+        let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
+            .map_err(|error| StoreError::io(format!("cannot open store: {error}")))?;
+        apply_pragmas(&conn)?;
+        migrate_source_identity_schema(&conn)?;
+        load_meta(&conn)?;
+        Ok(())
     }
 
     fn open_connection(&self) -> Result<Connection, StoreError> {
@@ -511,7 +537,6 @@ impl Store {
         let conn = Connection::open_with_flags(&self.path, OpenFlags::SQLITE_OPEN_READ_WRITE)
             .map_err(|error| StoreError::io(format!("cannot open store: {error}")))?;
         apply_pragmas(&conn)?;
-        ensure_source_identity_schema(&conn)?;
         load_meta(&conn)?;
         Ok(conn)
     }
@@ -930,30 +955,8 @@ fn table_exists(conn: &Connection, name: &str) -> Result<bool, StoreError> {
     Ok(count == 1)
 }
 
-fn ensure_source_identity_schema(conn: &Connection) -> Result<(), StoreError> {
-    if !table_exists(conn, "schema_meta")? {
-        return Ok(());
-    }
-    let meta: Option<(String, String, String)> = conn
-        .query_row(
-            "SELECT schema_version, hash_contract, hash_algorithm
-             FROM schema_meta WHERE singleton = 1",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .optional()
-        .map_err(|error| StoreError::corrupt(format!("cannot read store metadata: {error}")))?;
-    if meta
-        != Some((
-            STORE_SCHEMA_VERSION.to_owned(),
-            HASH_CONTRACT.to_owned(),
-            HASH_ALGORITHM.to_owned(),
-        ))
-    {
-        // Let load_meta report corruption or an incompatible version without
-        // creating tables in an arbitrary database.
-        return Ok(());
-    }
+fn migrate_source_identity_schema(conn: &Connection) -> Result<(), StoreError> {
+    let _ = read_schema_header(conn)?;
     validate_schema_structure(conn, false)?;
     let has_source = table_exists(conn, "source_identities")?;
     let has_legacy = table_exists(conn, "legacy_source_ingestions")?;
@@ -1008,7 +1011,7 @@ fn apply_pragmas(conn: &Connection) -> Result<(), StoreError> {
     })
 }
 
-fn load_meta(conn: &Connection) -> Result<SchemaMeta, StoreError> {
+fn read_schema_header(conn: &Connection) -> Result<SchemaMeta, StoreError> {
     let has_schema_meta: Option<String> = conn
         .query_row(
             "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'schema_meta'",
@@ -1053,19 +1056,28 @@ fn load_meta(conn: &Connection) -> Result<SchemaMeta, StoreError> {
             found_hash_contract: Some(meta.hash_contract),
         });
     }
-    let table_count: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'
-             AND name IN ('ingestions', 'checkpoints', 'records', 'empty_lines')",
-            [],
-            |row| row.get(0),
-        )
-        .map_err(|error| StoreError::corrupt(format!("cannot inspect store tables: {error}")))?;
-    if table_count != 4 {
-        return Err(StoreError::corrupt("store schema tables are incomplete"));
-    }
-    validate_schema_structure(conn, true)?;
     Ok(meta)
+}
+
+fn load_meta(conn: &Connection) -> Result<SchemaMeta, StoreError> {
+    let meta = read_schema_header(conn)?;
+    validate_schema_structure(conn, false)?;
+    let has_source = table_exists(conn, "source_identities")?;
+    let has_legacy = table_exists(conn, "legacy_source_ingestions")?;
+    match (has_source, has_legacy) {
+        (true, true) => {
+            validate_schema_structure(conn, true)?;
+            Ok(meta)
+        }
+        (false, false) => Err(StoreError::MigrationRequired {
+            message:
+                "legacy store schema requires explicit migration; run `aegis store migrate <STORE>`"
+                    .to_owned(),
+        }),
+        _ => Err(StoreError::corrupt(
+            "incomplete source identity migration state",
+        )),
+    }
 }
 
 fn validate_schema_structure(
@@ -2061,6 +2073,8 @@ fn verify_orphans(
         ("records", "ORPHAN_RECORDS"),
         ("empty_lines", "ORPHAN_EMPTY_LINES"),
         ("checkpoints", "ORPHAN_CHECKPOINTS"),
+        ("source_identities", "ORPHAN_SOURCE_IDENTITIES"),
+        ("legacy_source_ingestions", "ORPHAN_LEGACY_INGESTIONS"),
     ] {
         let sql = format!(
             "SELECT child.ingestion_id, COUNT(*)
@@ -2178,6 +2192,7 @@ fn verify_ingestion(
     let mut expected_record_index = 0u64;
     let mut prefix_hasher = PrefixHasher::new();
     let mut source_hasher = SourceHasher::new();
+    let mut reconstructed_source_len = 0u64;
     let mut last_record_hash: Option<String> = None;
     let mut invalid_records = 0u64;
     let mut invalid_issue: Option<(Option<String>, Option<String>)> = None;
@@ -2321,6 +2336,9 @@ fn verify_ingestion(
                 prefix_hasher.update(record.terminator.as_bytes());
                 source_hasher.update(&record.payload);
                 source_hasher.update(record.terminator.as_bytes());
+                reconstructed_source_len = reconstructed_source_len
+                    .saturating_add(record.payload.len() as u64)
+                    .saturating_add(record.terminator.len());
                 last_record_hash = Some(record.stored_record_hash.clone());
                 expected_offset = record.next_offset;
                 expected_line = if record.terminator == Terminator::None {
@@ -2377,6 +2395,8 @@ fn verify_ingestion(
                 }
                 prefix_hasher.update(empty.terminator.as_bytes());
                 source_hasher.update(empty.terminator.as_bytes());
+                reconstructed_source_len =
+                    reconstructed_source_len.saturating_add(empty.terminator.len());
                 expected_offset = empty.next_offset;
                 expected_line = empty.line_number.saturating_add(1);
                 last_frame_terminator_none = false;
@@ -2550,13 +2570,14 @@ fn verify_ingestion(
                     ingestion_id,
                 );
             }
-            if state == IngestionState::Complete
-                && identity.full_source_hash != source_hasher.finalize()
+            let evidence_covers_full_source =
+                u64::try_from(ingestion.initial_source_size).ok() == Some(reconstructed_source_len);
+            if evidence_covers_full_source && identity.full_source_hash != source_hasher.finalize()
             {
                 accumulator.add(
                     VerifyStatus::Corrupt,
                     "SOURCE_IDENTITY_HASH_MISMATCH",
-                    "stored full source hash differs from reconstructed complete evidence",
+                    "stored full source hash differs from reconstructed full-source evidence",
                     ingestion_id,
                 );
             }
@@ -3204,6 +3225,90 @@ mod tests {
             .query_row("SELECT prefix_hash FROM checkpoints", [], |row| row.get(0))
             .expect("prefix hash");
         assert_eq!(stored, bogus);
+    }
+
+    #[test]
+    fn final_source_hash_guard_blocks_complete_without_metadata_change() {
+        let dir = tempdir().expect("tempdir");
+        let input = b"{\"a\":1}\n";
+        let data_path = dir.path().join("data.jsonl");
+        fs::write(&data_path, input).expect("dataset");
+        let store_path = dir.path().join("store.db");
+        Store::init(&store_path).expect("init store");
+        let limits = JsonlLimits::default();
+        let config = config_fingerprint(&limits);
+        let ingestion_id = ingestion_id("data.jsonl", &config);
+        let conn = Connection::open(&store_path).expect("sqlite");
+        conn.execute(
+            "INSERT INTO ingestions(
+                ingestion_id, dataset_path, config_fingerprint,
+                max_file_bytes, max_record_bytes, max_records,
+                initial_source_size, status, complete, failure_code, failure_message
+             ) VALUES (?1, 'data.jsonl', ?2, 268435456, 1048576, 100000, 8,
+                       'in_progress', 0, NULL, NULL)",
+            params![ingestion_id, config],
+        )
+        .expect("insert ingestion");
+        conn.execute(
+            "INSERT INTO checkpoints(
+                ingestion_id, next_offset, next_line_number, record_count,
+                empty_line_count, prefix_hash, last_record_hash,
+                config_fingerprint, schema_contract, hash_contract
+             ) VALUES (?1, 0, 1, 0, 0, ?2, NULL, ?3, ?4, ?5)",
+            params![
+                ingestion_id,
+                PrefixHasher::new().finalize(),
+                config,
+                STORE_SCHEMA_VERSION,
+                HASH_CONTRACT
+            ],
+        )
+        .expect("insert checkpoint");
+        let mut conn = conn;
+        let mut file = open_dataset(dir.path(), "data.jsonl");
+        let source_probe = file.try_clone().expect("probe");
+        let expected_metadata = SourceMetadata::from_file(&source_probe).expect("metadata");
+        let mut reader = JsonlReader::with_start(&mut file, limits, 0, 1, 0);
+        let zeros = format!("blake3:{}", "0".repeat(64));
+        let mut state = IngestState {
+            ingestion_id,
+            config_fingerprint: config,
+            limits,
+            next_offset: 0,
+            next_line_number: 1,
+            record_count: 0,
+            empty_line_count: 0,
+            prefix_hasher: PrefixHasher::new(),
+            source_hasher: SourceHasher::new(),
+            full_source_hash: zeros,
+            last_record_hash: None,
+            report: IngestReport::new(),
+        };
+        let error = match process_batch(
+            &mut conn,
+            &mut state,
+            &mut reader,
+            256,
+            &source_probe,
+            &expected_metadata,
+        ) {
+            Ok(_) => panic!("final EOF source hash guard must fail"),
+            Err(error) => error,
+        };
+        assert_eq!(error.code(), "RESUME_SOURCE_CHANGED");
+        assert_eq!(error.exit_code(), 16);
+        let (status, complete, count): (String, i64, i64) = conn
+            .query_row(
+                "SELECT status, complete, (SELECT COUNT(*) FROM records) FROM ingestions",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .expect("state");
+        assert_eq!(
+            (status.as_str(), complete, count),
+            ("in_progress", 0, 0),
+            "failed final batch must roll back and not mark complete"
+        );
     }
 
     #[test]

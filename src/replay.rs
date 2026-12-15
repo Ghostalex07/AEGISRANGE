@@ -1,14 +1,18 @@
-use crate::hashing::{MANIFEST_CONTRACT, REPLAY_CONTRACT, replay_config_fingerprint};
+use crate::hashing::{MANIFEST_CONTRACT, REPLAY_CONTRACT, SourceHasher, replay_config_fingerprint};
 use crate::ingest::interpret_payload;
 use crate::jsonl::Terminator;
 use crate::reconstruct::{
     EvidenceFrame, EvidenceFrameKind, Phase4Error, db_query_error, emit_verified_connection,
     verify_evidence_connection,
 };
-use crate::replay_manifest::{IngestionState, Manifest, ManifestBody, derive_manifest};
+use crate::replay_manifest::{
+    IngestionState, Manifest, ManifestBody, derive_manifest, parse_manifest_for_verification,
+};
 use crate::store::open_read_only_connection;
 use rusqlite::{Connection, OptionalExtension, params};
-use std::io::Write;
+use serde::Serialize;
+use std::fs::File;
+use std::io::{self, BufReader, Read, Write};
 use std::path::Path;
 
 /// One ordered evidence frame yielded by [`ReplaySource`]. Empty lines have no
@@ -126,6 +130,406 @@ pub fn replay_to_writer<W: Write>(
         .unchecked_transaction()
         .map_err(|error| db_query_error("cannot start read snapshot", error))?;
     replay_connection(&tx, ingestion_id, writer)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OutputComparison {
+    pub matches: bool,
+    pub expected_bytes: u64,
+    pub actual_bytes: u64,
+    pub expected_hash: String,
+    pub actual_hash: String,
+    pub first_difference_offset: Option<u64>,
+    pub expected_byte: Option<u8>,
+    pub actual_byte: Option<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifiedReplay {
+    pub manifest: Manifest,
+    pub canonical_format: bool,
+    pub input_evidence_hash: String,
+    pub output_stream_hash: String,
+    pub output: Option<OutputComparison>,
+}
+
+pub(crate) struct VerifyReplayFailure {
+    pub error: Phase4Error,
+    pub output: Option<OutputComparison>,
+}
+
+struct OutputComparator {
+    reader: BufReader<File>,
+    actual_hasher: SourceHasher,
+    expected_len: u64,
+    actual_len: u64,
+    exhausted: bool,
+    first_difference_offset: Option<u64>,
+    expected_byte: Option<u8>,
+    actual_byte: Option<u8>,
+}
+
+impl OutputComparator {
+    fn new(file: File) -> Self {
+        Self {
+            reader: BufReader::new(file),
+            actual_hasher: SourceHasher::new(),
+            expected_len: 0,
+            actual_len: 0,
+            exhausted: false,
+            first_difference_offset: None,
+            expected_byte: None,
+            actual_byte: None,
+        }
+    }
+
+    fn finish(mut self, expected_hash: &str) -> io::Result<OutputComparison> {
+        let mut buffer = [0u8; 8192];
+        while !self.exhausted {
+            let read = match self.reader.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(read) => read,
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(error),
+            };
+            if self.first_difference_offset.is_none() {
+                self.first_difference_offset = Some(self.expected_len);
+                self.expected_byte = None;
+                self.actual_byte = Some(buffer[0]);
+            }
+            self.actual_hasher.update(&buffer[..read]);
+            self.actual_len = self
+                .actual_len
+                .checked_add(read as u64)
+                .ok_or_else(|| io::Error::other("actual output byte count overflow"))?;
+        }
+        let actual_hash = self.actual_hasher.finalize();
+        let matches = self.first_difference_offset.is_none()
+            && self.expected_len == self.actual_len
+            && expected_hash == actual_hash;
+        Ok(OutputComparison {
+            matches,
+            expected_bytes: self.expected_len,
+            actual_bytes: self.actual_len,
+            expected_hash: expected_hash.to_owned(),
+            actual_hash,
+            first_difference_offset: self.first_difference_offset,
+            expected_byte: self.expected_byte,
+            actual_byte: self.actual_byte,
+        })
+    }
+}
+
+impl Write for OutputComparator {
+    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+        if buffer.is_empty() {
+            return Ok(0);
+        }
+        let mut consumed = 0usize;
+        let mut read_buffer = [0u8; 8192];
+        while consumed < buffer.len() && !self.exhausted {
+            let wanted = (buffer.len() - consumed).min(read_buffer.len());
+            let read = match self.reader.read(&mut read_buffer[..wanted]) {
+                Ok(0) => {
+                    self.exhausted = true;
+                    break;
+                }
+                Ok(read) => read,
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(error),
+            };
+            let expected = &buffer[consumed..consumed + read];
+            let actual = &read_buffer[..read];
+            if self.first_difference_offset.is_none() {
+                for index in 0..read {
+                    if expected[index] != actual[index] {
+                        self.first_difference_offset =
+                            Some(self.expected_len + (consumed + index) as u64);
+                        self.expected_byte = Some(expected[index]);
+                        self.actual_byte = Some(actual[index]);
+                        break;
+                    }
+                }
+            }
+            self.actual_hasher.update(actual);
+            self.actual_len = self
+                .actual_len
+                .checked_add(read as u64)
+                .ok_or_else(|| io::Error::other("actual output byte count overflow"))?;
+            consumed += read;
+        }
+        if consumed < buffer.len() && self.exhausted && self.first_difference_offset.is_none() {
+            self.first_difference_offset = Some(self.expected_len + consumed as u64);
+            self.expected_byte = Some(buffer[consumed]);
+            self.actual_byte = None;
+        }
+        self.expected_len = self
+            .expected_len
+            .checked_add(buffer.len() as u64)
+            .ok_or_else(|| io::Error::other("expected output byte count overflow"))?;
+        Ok(buffer.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn compare_manifest(provided: &Manifest, computed: &Manifest) -> Result<(), Phase4Error> {
+    let left = provided.body();
+    let right = computed.body();
+    if left.verification_level != right.verification_level {
+        return Err(Phase4Error::VerificationFailed {
+            message: format!(
+                "VERIFICATION_LEVEL_MISMATCH: manifest declares {} but store evidence requires {}",
+                left.verification_level.as_str(),
+                right.verification_level.as_str()
+            ),
+        });
+    }
+    if left.source_contract != right.source_contract {
+        return Err(Phase4Error::VerificationFailed {
+            message: format!(
+                "SOURCE_CONTRACT_MISMATCH: manifest has {:?} but store evidence requires {:?}",
+                left.source_contract, right.source_contract
+            ),
+        });
+    }
+    if left.full_source_hash != right.full_source_hash {
+        return Err(Phase4Error::VerificationFailed {
+            message: format!(
+                "FULL_SOURCE_HASH_MISMATCH: manifest has {:?} but store evidence requires {:?}",
+                left.full_source_hash, right.full_source_hash
+            ),
+        });
+    }
+    if left.ingestion_state != right.ingestion_state {
+        return Err(Phase4Error::VerificationFailed {
+            message: format!(
+                "INGESTION_STATE_MISMATCH: manifest has {} but store evidence requires {}",
+                left.ingestion_state.as_str(),
+                right.ingestion_state.as_str()
+            ),
+        });
+    }
+    if left.byte_count != right.byte_count {
+        return Err(Phase4Error::VerificationFailed {
+            message: format!(
+                "BYTE_COUNT_MISMATCH: manifest has {} but store evidence requires {}",
+                left.byte_count, right.byte_count
+            ),
+        });
+    }
+    if left.record_count != right.record_count {
+        return Err(Phase4Error::VerificationFailed {
+            message: format!(
+                "RECORD_COUNT_MISMATCH: manifest has {} but store evidence requires {}",
+                left.record_count, right.record_count
+            ),
+        });
+    }
+    if left.empty_line_count != right.empty_line_count {
+        return Err(Phase4Error::VerificationFailed {
+            message: format!(
+                "EMPTY_LINE_COUNT_MISMATCH: manifest has {} but store evidence requires {}",
+                left.empty_line_count, right.empty_line_count
+            ),
+        });
+    }
+    if left.input_evidence_hash != right.input_evidence_hash {
+        return Err(Phase4Error::VerificationFailed {
+            message: format!(
+                "INPUT_EVIDENCE_HASH_MISMATCH: manifest has {} but store evidence requires {}",
+                left.input_evidence_hash, right.input_evidence_hash
+            ),
+        });
+    }
+    if left.output_stream_hash != right.output_stream_hash {
+        return Err(Phase4Error::VerificationFailed {
+            message: format!(
+                "OUTPUT_STREAM_HASH_MISMATCH: manifest has {} but store evidence requires {}",
+                left.output_stream_hash, right.output_stream_hash
+            ),
+        });
+    }
+    if left.replay_config_fingerprint != right.replay_config_fingerprint {
+        return Err(Phase4Error::VerificationFailed {
+            message: format!(
+                "REPLAY_CONFIG_FINGERPRINT_MISMATCH: manifest has {} but computed {}",
+                left.replay_config_fingerprint, right.replay_config_fingerprint
+            ),
+        });
+    }
+    if left.manifest_contract != right.manifest_contract {
+        return Err(Phase4Error::VerificationFailed {
+            message: format!(
+                "MANIFEST_CONTRACT_MISMATCH: manifest has {} but requires {}",
+                left.manifest_contract, right.manifest_contract
+            ),
+        });
+    }
+    if left.replay_contract != right.replay_contract {
+        return Err(Phase4Error::VerificationFailed {
+            message: format!(
+                "REPLAY_CONTRACT_MISMATCH: manifest has {} but requires {}",
+                left.replay_contract, right.replay_contract
+            ),
+        });
+    }
+    if left.ingestion_id != right.ingestion_id {
+        return Err(Phase4Error::VerificationFailed {
+            message: format!(
+                "INGESTION_ID_MISMATCH: manifest has {} but requires {}",
+                left.ingestion_id, right.ingestion_id
+            ),
+        });
+    }
+    if left.status != right.status {
+        return Err(Phase4Error::VerificationFailed {
+            message: format!(
+                "STATUS_MISMATCH: manifest has {} but requires {}",
+                left.status, right.status
+            ),
+        });
+    }
+    Ok(())
+}
+
+#[allow(clippy::result_large_err)]
+fn verify_replay_connection(
+    conn: &Connection,
+    parsed: &crate::replay_manifest::ParsedManifest,
+    output: Option<&Path>,
+) -> Result<VerifiedReplay, VerifyReplayFailure> {
+    let manifest = &parsed.manifest;
+    let expected =
+        match replay_connection(conn, manifest.body().ingestion_id.as_str(), &mut io::sink()) {
+            Ok(report) => report,
+            Err(error) => {
+                return Err(VerifyReplayFailure {
+                    error,
+                    output: None,
+                });
+            }
+        };
+    if let Err(error) = compare_manifest(manifest, &expected.manifest) {
+        return Err(VerifyReplayFailure {
+            error,
+            output: None,
+        });
+    }
+    let comparison = if let Some(output_path) = output {
+        let file = match File::open(output_path) {
+            Ok(file) => file,
+            Err(error) => {
+                return Err(VerifyReplayFailure {
+                    error: Phase4Error::Io {
+                        message: format!(
+                            "cannot open output file for verification '{}': {error}",
+                            output_path.display()
+                        ),
+                    },
+                    output: None,
+                });
+            }
+        };
+        let mut comparator = OutputComparator::new(file);
+        let replay =
+            match replay_connection(conn, manifest.body().ingestion_id.as_str(), &mut comparator) {
+                Ok(replay) => replay,
+                Err(error) => {
+                    return Err(VerifyReplayFailure {
+                        error,
+                        output: None,
+                    });
+                }
+            };
+        let comparison = match comparator.finish(&replay.output_stream_hash) {
+            Ok(comparison) => comparison,
+            Err(error) => {
+                return Err(VerifyReplayFailure {
+                    error: Phase4Error::Io {
+                        message: format!(
+                            "cannot read output file for verification '{}': {error}",
+                            output_path.display()
+                        ),
+                    },
+                    output: None,
+                });
+            }
+        };
+        if !comparison.matches {
+            let message = format!(
+                "OUTPUT_MISMATCH: first_difference_offset={:?} expected_length={} actual_length={} expected_hash={} actual_hash={} expected_byte={:?} actual_byte={:?}",
+                comparison.first_difference_offset,
+                comparison.expected_bytes,
+                comparison.actual_bytes,
+                comparison.expected_hash,
+                comparison.actual_hash,
+                comparison.expected_byte,
+                comparison.actual_byte
+            );
+            return Err(VerifyReplayFailure {
+                error: Phase4Error::VerificationFailed { message },
+                output: Some(comparison),
+            });
+        }
+        Some(comparison)
+    } else {
+        None
+    };
+    Ok(VerifiedReplay {
+        manifest: manifest.clone(),
+        canonical_format: parsed.canonical_format,
+        input_evidence_hash: expected.input_evidence_hash,
+        output_stream_hash: expected.output_stream_hash,
+        output: comparison,
+    })
+}
+
+#[allow(clippy::result_large_err)]
+pub(crate) fn verify_replay_manifest_detailed(
+    store_path: &Path,
+    manifest_bytes: &[u8],
+    output: Option<&Path>,
+) -> Result<VerifiedReplay, VerifyReplayFailure> {
+    let parsed = match parse_manifest_for_verification(manifest_bytes) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            return Err(VerifyReplayFailure {
+                error,
+                output: None,
+            });
+        }
+    };
+    let conn = match open_read_only_connection(store_path) {
+        Ok(conn) => conn,
+        Err(error) => {
+            return Err(VerifyReplayFailure {
+                error: Phase4Error::Store(error),
+                output: None,
+            });
+        }
+    };
+    let tx = match conn.unchecked_transaction() {
+        Ok(tx) => tx,
+        Err(error) => {
+            return Err(VerifyReplayFailure {
+                error: db_query_error("cannot start verify-replay read snapshot", error),
+                output: None,
+            });
+        }
+    };
+    verify_replay_connection(&tx, &parsed, output)
+}
+
+pub fn verify_replay_manifest(
+    store_path: &Path,
+    manifest_bytes: &[u8],
+    output: Option<&Path>,
+) -> Result<VerifiedReplay, Phase4Error> {
+    verify_replay_manifest_detailed(store_path, manifest_bytes, output)
+        .map_err(|failure| failure.error)
 }
 
 struct SourceFrame {

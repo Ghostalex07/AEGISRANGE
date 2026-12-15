@@ -5,7 +5,7 @@ use crate::jsonl::{
 };
 use crate::publication::{AtomicNewFile, build_and_publish_replay_pair};
 use crate::reconstruct::{Phase4Error, reconstruct_to_writer};
-use crate::replay::replay_to_writer;
+use crate::replay::{OutputComparison, replay_to_writer, verify_replay_manifest_detailed};
 use crate::safe_path::DatasetRoot;
 use crate::store::{
     CheckpointView, Store, StoreError, StoreIngestOutcome, StoreInspection, VerifyReport,
@@ -122,6 +122,25 @@ enum StoreCommand {
         /// Optional new canonical manifest file published last as commit marker
         #[arg(long, value_name = "FILE")]
         manifest: Option<PathBuf>,
+    },
+
+    /// Independently verify a replay manifest and optional output file
+    VerifyReplay {
+        /// Path to the SQLite store file
+        #[arg(value_name = "STORE")]
+        store: PathBuf,
+
+        /// Path to the canonical replay manifest file
+        #[arg(value_name = "MANIFEST")]
+        manifest: PathBuf,
+
+        /// Optional existing output file to compare byte-for-byte
+        #[arg(long, value_name = "FILE")]
+        output: Option<PathBuf>,
+
+        /// Output format
+        #[arg(long, value_enum, default_value_t = OutputFormat::Text)]
+        format: OutputFormat,
     },
 
     /// Explicitly migrate a legacy store to the current source identity schema
@@ -378,6 +397,14 @@ fn run_store_command(
             output.as_deref(),
             manifest.as_deref(),
         ),
+        StoreCommand::VerifyReplay {
+            store,
+            manifest,
+            output,
+            format,
+        } => {
+            run_verify_replay_command(stdout, stderr, &store, &manifest, output.as_deref(), format)
+        }
         StoreCommand::Migrate { store } => match Store::migrate(&store) {
             Ok(()) => {
                 let rendered = format!("OK store migrated {STORE_SCHEMA_VERSION}\n");
@@ -581,6 +608,262 @@ fn run_replay_stdout_with_manifest(
         return report_phase4_error(stderr, &incomplete);
     }
     EXIT_OK
+}
+
+#[derive(Serialize)]
+struct VerifyReplayIssueJson {
+    code: String,
+    message: String,
+}
+
+#[derive(Serialize)]
+struct VerifyReplayReportJson {
+    status: String,
+    verified: bool,
+    canonical_format: Option<bool>,
+    manifest_hash: Option<String>,
+    replay_id: Option<String>,
+    ingestion_id: Option<String>,
+    ingestion_state: Option<String>,
+    verification_level: Option<String>,
+    source_contract: Option<String>,
+    full_source_hash: Option<String>,
+    byte_count: Option<u64>,
+    record_count: Option<u64>,
+    empty_line_count: Option<u64>,
+    input_evidence_hash: Option<String>,
+    output_stream_hash: Option<String>,
+    output: Option<OutputComparison>,
+    issues: Vec<VerifyReplayIssueJson>,
+}
+
+fn verify_replay_error_status(code: &str) -> &'static str {
+    match code {
+        "REPLAY_MANIFEST_INVALID" => "manifest_invalid",
+        "REPLAY_VERIFICATION_FAILED" => "verification_failed",
+        "INGESTION_NOT_FOUND" => "ingestion_not_found",
+        "INGESTION_NOT_COMPLETE" => "ingestion_not_complete",
+        "EVIDENCE_CORRUPT" => "evidence_corrupt",
+        "EVIDENCE_METADATA_INCONSISTENT" => "evidence_metadata_inconsistent",
+        "CHECKPOINT_INVALID" => "checkpoint_invalid",
+        "STORE_MIGRATION_REQUIRED" => "migration_required",
+        "OUTPUT_CONFLICT" => "output_conflict",
+        "OUTPUT_IO_ERROR" => "output_io_error",
+        _ => "storage_access_error",
+    }
+}
+
+fn empty_verify_replay_report() -> VerifyReplayReportJson {
+    VerifyReplayReportJson {
+        status: String::new(),
+        verified: false,
+        canonical_format: None,
+        manifest_hash: None,
+        replay_id: None,
+        ingestion_id: None,
+        ingestion_state: None,
+        verification_level: None,
+        source_contract: None,
+        full_source_hash: None,
+        byte_count: None,
+        record_count: None,
+        empty_line_count: None,
+        input_evidence_hash: None,
+        output_stream_hash: None,
+        output: None,
+        issues: Vec::new(),
+    }
+}
+
+fn failure_verify_replay_report(
+    error: &Phase4Error,
+    output: Option<OutputComparison>,
+) -> VerifyReplayReportJson {
+    let mut report = empty_verify_replay_report();
+    report.status = verify_replay_error_status(error.code()).to_owned();
+    report.output = output;
+    report.issues.push(VerifyReplayIssueJson {
+        code: error.code().to_owned(),
+        message: error.to_string(),
+    });
+    report
+}
+
+fn render_verify_replay_report(
+    format: OutputFormat,
+    report: &VerifyReplayReportJson,
+) -> io::Result<String> {
+    use std::fmt::Write as _;
+
+    match format {
+        OutputFormat::Json => {
+            let mut rendered = serde_json::to_string(report).map_err(io::Error::other)?;
+            rendered.push('\n');
+            Ok(rendered)
+        }
+        OutputFormat::Text => {
+            let mut rendered = String::new();
+            writeln!(&mut rendered, "status: {}", report.status).map_err(io::Error::other)?;
+            writeln!(&mut rendered, "verified: {}", report.verified).map_err(io::Error::other)?;
+            if let Some(canonical_format) = report.canonical_format {
+                writeln!(&mut rendered, "canonical_format: {canonical_format}")
+                    .map_err(io::Error::other)?;
+            }
+            for (name, value) in [
+                ("manifest_hash", report.manifest_hash.as_deref()),
+                ("replay_id", report.replay_id.as_deref()),
+                ("ingestion_id", report.ingestion_id.as_deref()),
+                ("ingestion_state", report.ingestion_state.as_deref()),
+                ("verification_level", report.verification_level.as_deref()),
+                ("source_contract", report.source_contract.as_deref()),
+                ("full_source_hash", report.full_source_hash.as_deref()),
+                ("input_evidence_hash", report.input_evidence_hash.as_deref()),
+                ("output_stream_hash", report.output_stream_hash.as_deref()),
+            ] {
+                if let Some(value) = value {
+                    writeln!(&mut rendered, "{name}: {value}").map_err(io::Error::other)?;
+                } else if report.verified {
+                    writeln!(&mut rendered, "{name}: none").map_err(io::Error::other)?;
+                }
+            }
+            if let Some(value) = report.byte_count {
+                writeln!(&mut rendered, "byte_count: {value}").map_err(io::Error::other)?;
+            }
+            if let Some(value) = report.record_count {
+                writeln!(&mut rendered, "record_count: {value}").map_err(io::Error::other)?;
+            }
+            if let Some(value) = report.empty_line_count {
+                writeln!(&mut rendered, "empty_line_count: {value}").map_err(io::Error::other)?;
+            }
+            if let Some(output) = &report.output {
+                writeln!(&mut rendered, "output_matches: {}", output.matches)
+                    .map_err(io::Error::other)?;
+                writeln!(
+                    &mut rendered,
+                    "output_expected_bytes: {}",
+                    output.expected_bytes
+                )
+                .map_err(io::Error::other)?;
+                writeln!(
+                    &mut rendered,
+                    "output_actual_bytes: {}",
+                    output.actual_bytes
+                )
+                .map_err(io::Error::other)?;
+                writeln!(
+                    &mut rendered,
+                    "output_expected_hash: {}",
+                    output.expected_hash
+                )
+                .map_err(io::Error::other)?;
+                writeln!(&mut rendered, "output_actual_hash: {}", output.actual_hash)
+                    .map_err(io::Error::other)?;
+                writeln!(
+                    &mut rendered,
+                    "output_first_difference_offset: {}",
+                    output
+                        .first_difference_offset
+                        .map_or_else(|| "none".to_owned(), |value| value.to_string())
+                )
+                .map_err(io::Error::other)?;
+                writeln!(
+                    &mut rendered,
+                    "output_expected_byte: {}",
+                    output
+                        .expected_byte
+                        .map_or_else(|| "none".to_owned(), |value| format!("{value:02x}"))
+                )
+                .map_err(io::Error::other)?;
+                writeln!(
+                    &mut rendered,
+                    "output_actual_byte: {}",
+                    output
+                        .actual_byte
+                        .map_or_else(|| "none".to_owned(), |value| format!("{value:02x}"))
+                )
+                .map_err(io::Error::other)?;
+            }
+            writeln!(&mut rendered, "issues: {}", report.issues.len()).map_err(io::Error::other)?;
+            for issue in &report.issues {
+                writeln!(
+                    &mut rendered,
+                    "issue: {} message={}",
+                    issue.code, issue.message
+                )
+                .map_err(io::Error::other)?;
+            }
+            Ok(rendered)
+        }
+    }
+}
+
+fn run_verify_replay_command(
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+    store: &Path,
+    manifest: &Path,
+    output: Option<&Path>,
+    format: OutputFormat,
+) -> u8 {
+    let manifest_bytes = match std::fs::read(manifest) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            let phase_error = Phase4Error::Io {
+                message: format!(
+                    "cannot read replay manifest file '{}': {error}",
+                    manifest.display()
+                ),
+            };
+            let report = failure_verify_replay_report(&phase_error, None);
+            let exit_code = phase_error.exit_code();
+            let rendered = match render_verify_replay_report(format, &report) {
+                Ok(rendered) => rendered,
+                Err(error) => {
+                    let _ = write_stdout_failure(stderr, &error);
+                    return EXIT_IO;
+                }
+            };
+            return write_rendered_output(stdout, stderr, exit_code, &rendered);
+        }
+    };
+    let (report, exit_code) = match verify_replay_manifest_detailed(store, &manifest_bytes, output)
+    {
+        Ok(verified) => {
+            let manifest = &verified.manifest;
+            let body = manifest.body();
+            let mut report = empty_verify_replay_report();
+            report.status = "verified".to_owned();
+            report.verified = true;
+            report.canonical_format = Some(verified.canonical_format);
+            report.manifest_hash = Some(manifest.manifest_hash().to_owned());
+            report.replay_id = Some(manifest.replay_id().to_owned());
+            report.ingestion_id = Some(body.ingestion_id.clone());
+            report.ingestion_state = Some(body.ingestion_state.as_str().to_owned());
+            report.verification_level = Some(body.verification_level.as_str().to_owned());
+            report.source_contract = body.source_contract.clone();
+            report.full_source_hash = body.full_source_hash.clone();
+            report.byte_count = Some(body.byte_count);
+            report.record_count = Some(body.record_count);
+            report.empty_line_count = Some(body.empty_line_count);
+            report.input_evidence_hash = Some(body.input_evidence_hash.clone());
+            report.output_stream_hash = Some(body.output_stream_hash.clone());
+            report.output = verified.output;
+            (report, EXIT_OK)
+        }
+        Err(failure) => {
+            let report = failure_verify_replay_report(&failure.error, failure.output);
+            let exit_code = failure.error.exit_code();
+            (report, exit_code)
+        }
+    };
+    let rendered = match render_verify_replay_report(format, &report) {
+        Ok(rendered) => rendered,
+        Err(error) => {
+            let _ = write_stdout_failure(stderr, &error);
+            return EXIT_IO;
+        }
+    };
+    write_rendered_output(stdout, stderr, exit_code, &rendered)
 }
 
 fn write_rendered_output(

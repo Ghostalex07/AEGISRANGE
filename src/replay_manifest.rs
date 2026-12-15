@@ -645,6 +645,21 @@ fn expect_u64(fields: &mut BTreeMap<String, ParsedValue>, key: &str) -> Result<u
 }
 
 pub fn parse_manifest_semantic(bytes: &[u8]) -> Result<ParsedManifest, Phase4Error> {
+    parse_manifest_with_derived_checks(bytes, true)
+}
+
+/// Parse and validate manifest structure, schema, contracts, manifest_hash and
+/// replay_id for `verify-replay`. Derived body values (config fingerprint and
+/// input/output hash equality) are checked later against verified store
+/// evidence so that store eligibility errors keep their documented order.
+pub(crate) fn parse_manifest_for_verification(bytes: &[u8]) -> Result<ParsedManifest, Phase4Error> {
+    parse_manifest_with_derived_checks(bytes, false)
+}
+
+fn parse_manifest_with_derived_checks(
+    bytes: &[u8],
+    check_derived_values: bool,
+) -> Result<ParsedManifest, Phase4Error> {
     if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
         return Err(manifest_invalid("manifest must not start with a UTF-8 BOM"));
     }
@@ -734,18 +749,20 @@ pub fn parse_manifest_semantic(bytes: &[u8]) -> Result<ParsedManifest, Phase4Err
             "REPLAY_ID_MISMATCH: stored {replay_id_value} does not match computed {expected_replay_id}"
         )));
     }
-    let expected_config_fingerprint = replay_config_fingerprint();
-    if body.replay_config_fingerprint != expected_config_fingerprint {
-        return Err(verification_failed(format!(
-            "REPLAY_CONFIG_FINGERPRINT_MISMATCH: stored {} does not match computed {expected_config_fingerprint}",
-            body.replay_config_fingerprint
-        )));
-    }
-    if body.input_evidence_hash != body.output_stream_hash {
-        return Err(verification_failed(format!(
-            "OUTPUT_HASH_MISMATCH: input {} differs from output {}",
-            body.input_evidence_hash, body.output_stream_hash
-        )));
+    if check_derived_values {
+        let expected_config_fingerprint = replay_config_fingerprint();
+        if body.replay_config_fingerprint != expected_config_fingerprint {
+            return Err(verification_failed(format!(
+                "REPLAY_CONFIG_FINGERPRINT_MISMATCH: stored {} does not match computed {expected_config_fingerprint}",
+                body.replay_config_fingerprint
+            )));
+        }
+        if body.input_evidence_hash != body.output_stream_hash {
+            return Err(verification_failed(format!(
+                "OUTPUT_HASH_MISMATCH: input {} differs from output {}",
+                body.input_evidence_hash, body.output_stream_hash
+            )));
+        }
     }
 
     let manifest = Manifest {

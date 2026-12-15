@@ -1,10 +1,10 @@
 # Phase 4 — Deterministic Replay & Evidence Reconstruction (Phase 4.1 Refined Design)
 
-**Status:** Architecture/design proposal for review only. **Not implemented.** No production source, tests, dependencies, schema or CLI behavior were changed. ADR-0021 remains **Proposed**.
+**Status:** **Implemented** (P4-0 through P4-8). ADR-0021 is **Accepted**. Implementation summary, hardening, actual benchmark measurements and validation status are recorded in [p4-8-report.md](p4-8-report.md). Historical design sections below are preserved; they describe the approved contract rather than the earlier pre-implementation baseline.
 
 **Date:** 2026-12-15
 
-**Repository baseline:** `main` at `6e50822feaae9149c71ed8efda5cdd2df9e51d2b`; Phase 4 design documents are uncommitted.
+**Repository baseline:** Phase 4 started from `main` at `6e50822feaae9149c71ed8efda5cdd2df9e51d2b` with 170 existing tests; Phase 4 adds additive modules/commands/tests without SQLite schema, dependency or unsafe-code changes.
 
 ## 1. Objective and terminology
 
@@ -88,6 +88,12 @@ Recovery/replay/future semantic replay/future transformed replay defined consist
 6. No SQLite schema change/migration, no new dependencies, no unsafe, all 170 existing tests preserved; exit codes 0,2–21 unchanged, 22–26 additive.
 7. Bounded memory/time; benchmark plan executed/reported with real environment/data during implementation; no fabricated numbers.
 
-## 8. Final recommendation
+## 8. Historical recommendation and implementation closure
 
-**GO WITH CONDITIONS** (design approval pending review): approve canonical manifest/publication protocol/verification-level contract and implementation plan before coding. Phase 4 remains **design-only, not implemented**; ADR-0021 remains **Proposed**.
+**Design recommendation at approval time:** GO WITH CONDITIONS — approve canonical manifest/publication protocol/verification-level contract and implementation plan before coding.
+
+**P4-8 implementation closure:** all planned P4-0..P4-8 work is implemented and validated:
+- Exact reconstruction (`store reconstruct`), deterministic exact-byte replay with semantic revalidation and canonical manifest (`store replay`), manifest-last combined publication (exit 26 on incomplete publication), and independent verification (`store verify-replay`, text/JSON, streaming first-difference output comparison).
+- Verification levels `modern_source_verified` and `legacy_migrated_internal_only` preserved; legacy evidence is never upgraded; partial/failed/legacy-partial/unmigrated/corrupt cases fail closed without output; all operations read SQLite read-only and never repair evidence.
+- Existing 170 tests preserved; final local suite has 236 tests. No SQLite schema/migration, dependency addition or unsafe code. ADR-0021 is Accepted.
+- Actual release-binary benchmarks (environment, workloads, timings/RSS, hashes/replay IDs) and accepted limitations (no cryptographic authenticity/AUDIT3-009, manifest-last not two-file atomicity, stdout cannot be rolled back, no fault injection/detection execution, no external audit/fuzzing) are in [p4-8-report.md](p4-8-report.md).

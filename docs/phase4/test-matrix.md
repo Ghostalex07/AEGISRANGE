@@ -1,6 +1,6 @@
 # Phase 4 — Test Plan Matrix (Phase 4.1 Refinement)
 
-**Status:** proposed tests; no tests implemented. Priorities P0 mandatory, P1 important, P2 hardening.
+**Status:** implemented and passing in P4-8 (local `cargo test --locked`: 236 tests total, preserving all 170 prior tests). Phase 4 tests live in `tests/reconstruct_api.rs`, `tests/replay_api.rs`, `tests/replay_manifest.rs`, `tests/cli_reconstruct.rs`, `tests/cli_replay.rs`, `tests/cli_verify_replay.rs`, `tests/phase4_hardening.rs`, module unit tests in `src/reconstruct.rs`, `src/replay_manifest.rs`, `src/replay.rs`, and publication failure-injection unit tests in `src/publication.rs`. P0/P1 matrix items covering reconstruction/framing, canonical golden vectors, semantic/verify-replay mismatches, snapshot concurrency, publication failure injection/cleanup/crash-between-renames, stdout/broken-pipe policy, read-only nonmutation, malformed/huge manifest and resource/path safety are covered; actual benchmark environment/results are in [p4-8-report.md](p4-8-report.md). Original priority labels are preserved below.
 
 ## 1. Reconstruction (unit/API)
 

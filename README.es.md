@@ -9,7 +9,7 @@
 
 > Laboratorio local-first de integridad de telemetría e ingeniería de detección: conserva los bytes exactos de la evidencia, verifica lo que el pipeline observó realmente y localiza la primera etapa donde se rompe la observabilidad o la detección.
 
-**Estado:** Fases 0–3.2.1 implementadas. **170 tests en verde en local.** La Fase 4 está **solo en diseño/propuesta** (no implementada): ver [docs/phase4/report.md](docs/phase4/report.md) y [ADR-0021](docs/decisions/0021-reconstruction-and-deterministic-replay.md).
+**Estado:** Fases 0–4 implementadas. **236 tests en verde en local.** La Fase 4 añade reconstrucción exacta de bytes, replay determinista exacto con manifiestos canónicos, publicación manifest-last y `verify-replay` independiente: ver [docs/phase4/p4-8-report.md](docs/phase4/p4-8-report.md) y [ADR-0021](docs/decisions/0021-reconstruction-and-deterministic-replay.md).
 
 ---
 
@@ -81,10 +81,12 @@ AEGISRANGE trata la telemetría como un pipeline y produce evidencia verificable
 | Hashing versionado | BLAKE3-256 con dominios separados (`aegis.raw.payload.v1`, `aegis.raw.evidence.v1`, `aegis.raw.prefix.v1`, `aegis.config.v1`, `aegis.ingestion.v1`, `aegis.raw.source.v1`) |
 | Identidad de fuente (Fases 3.2 / 3.2.1) | `full_source_hash` (`aegis.source.v1`) establecido antes de ingerir, verificado antes de cada reanudación y al completar (incluidos estados `in_progress`/`failed` que cubren EOF en `verify`); comprobaciones de metadatos para detectar mutaciones concurrentes temprano; detección de huérfanos en las cinco tablas hijas; `store migrate` explícito para almacenes legacy (`STORE_MIGRATION_REQUIRED`, salida 21) |
 | Verificación de integridad | `store verify` detecta corrupción de payload/evidencia/hashes, manipulación de metadatos, estados/checkpoints imposibles, filas huérfanas, manipulación de identidad de fuente y versiones incompatibles — sin auto-reparación |
+| Reconstrucción y replay exactos (Fase 4) | Snapshots SQLite de solo lectura reconstruyen bytes exactos (`store reconstruct`); replay exacto con revalidación semántica vía `interpret_payload` (`store replay`); manifiesto canónico con `manifest_hash`/`replay_id`; niveles `modern_source_verified` y `legacy_migrated_internal_only`; nunca se promociona legacy |
+| Publicación y verificación de replay | Temporales exclusivos en el mismo directorio, publicación no-replace, manifiesto como marcador de commit final con `--output` + `--manifest` (salida 26 si publicación incompleta); `store verify-replay` recalcula evidencia/manifiesto y reporta el primer byte distinto en texto/JSON sin mutar entradas |
 | Identidad determinista | Ruta lógica canónica del dataset + fingerprint de configuración semántica → `ing_` + 128 bits hex; sin timestamps en la identidad |
 | Privacidad local | Sin red, nube ni ejecución de contenido; no requiere privilegios elevados para procesar; `#![forbid(unsafe_code)]` en este crate |
 
-> Alcance: derivación de eventos normalizados, replay, inyección de fallos, motor de diagnóstico e integración Sigma **aún no están implementados**. AEGISRANGE no es hoy un motor de detección completo.
+> Alcance: la Fase 4 implementa reconstrucción y replay exactos (no ejecución de detecciones). La derivación de eventos normalizados, la inyección controlada de fallos, el motor de diagnóstico e integración Sigma **aún no están implementados**. AEGISRANGE no es hoy un motor de detección completo.
 
 ## Cómo funciona
 
@@ -133,6 +135,10 @@ flowchart LR
     HASH --> STORE
     STORE --> VER[store verify]
     STORE --> INS[store inspect]
+    STORE --> REC[store reconstruct / replay]
+    REC --> MAN[Manifiesto canónico]
+    STORE --> VRF[store verify-replay]
+    MAN --> VRF
     VER --> OUT[Estado JSON/texto estructurado]
     INS --> OUT
 ```
@@ -144,8 +150,12 @@ flowchart LR
 | `src/safe_path.rs` | Apertura segura con raíz explícita (`openat2`/fallback `openat`, `fstat`, `O_NOFOLLOW`) |
 | `src/validation.rs` | Clasificación de versión/esquema, rechazo de duplicados, profundidad JSON, semántica, frontera `ValidDocument` |
 | `src/hashing.rs` | Dominios versionados para payload, evidencia, prefijo, fuente, configuración e ingestion id |
-| `src/store.rs` | Esquema/migraciones SQLite, transacciones, checkpoints, verificación de reanudación, `verify` e `inspect` |
-| `src/cli.rs` | `aegis validate`, `aegis ingest`, `aegis store init|verify|inspect`; política controlada de stdout/stderr |
+| `src/store.rs` | Esquema/migraciones SQLite, transacciones, checkpoints, verificación de reanudación, `verify`, `inspect` y apertura de solo lectura |
+| `src/reconstruct.rs` | Snapshot de solo lectura, validación ordenada de frames, elegibilidad/niveles de verificación y reconstrucción exacta |
+| `src/replay_manifest.rs` | Códec/parser/esquema estricto de manifiesto canónico, `manifest_hash` y `replay_id` |
+| `src/replay.rs` | `ReplaySource`, replay con revalidación semántica, comparación streaming y verificación independiente |
+| `src/publication.rs` | Temporales exclusivos, publicación no-replace, protocolo manifest-last y limpieza de publicación incompleta |
+| `src/cli.rs` | `aegis validate`, `aegis ingest`, `aegis store init|reconstruct|replay|verify-replay|migrate|verify|inspect`; política controlada de stdout/stderr |
 
 ## Modelo de integridad de datos y evidencia
 
@@ -206,6 +216,12 @@ cargo run --locked -- ingest --root fixtures/ingest --store /tmp/aegis.db --form
 cargo run --locked -- store verify /tmp/aegis.db --format json
 cargo run --locked -- store inspect /tmp/aegis.db --format json
 
+# Fase 4: reconstruir/reproducir desde la evidencia (snapshot SQLite de solo lectura)
+# Usar el ingestion_id (ing_...) devuelto por ingest
+cargo run --locked -- store reconstruct /tmp/aegis.db <INGESTION_ID>
+cargo run --locked -- store replay /tmp/aegis.db <INGESTION_ID> --output /tmp/replayed.jsonl --manifest /tmp/replay-manifest.json
+cargo run --locked -- store verify-replay /tmp/aegis.db /tmp/replay-manifest.json --output /tmp/replayed.jsonl --format json
+
 # Los almacenes legacy requieren migración explícita; verify/inspect nunca migran solos:
 cargo run --locked -- store verify /tmp/legacy-aegis.db --format json
 # salida 21: {"status":"migration_required",...,"issues":[{"code":"STORE_MIGRATION_REQUIRED",...}]}
@@ -236,6 +252,11 @@ cargo run --locked -- store verify /tmp/legacy-aegis.db --format json
 | 19 | Ingestión fallida previa no reanudable |
 | 20 | Error de escritura del almacén |
 | 21 | Migración de almacén legacy requerida (`store verify`/`inspect`/`init` no migran solos; ejecutar `store migrate`) |
+| 22 | Ingestion ID no encontrado |
+| 23 | Ingestión no completa/elegible (parcial, fallida o legacy parcial) |
+| 24 | Manifiesto de replay inválido (sintaxis, esquema, contratos o valores prohibidos) |
+| 25 | Verificación de replay fallida (hash/id/campo/nivel/output no coinciden) |
+| 26 | Publicación de replay incompleta (fallo manifest-last tras publicar output o fallo stdout+manifest; limpieza/estado informados) |
 
 ## Flujos CLI
 
@@ -269,6 +290,19 @@ aegis store verify ./legacy.db --format json
 aegis store inspect ./legacy.db --format json
 ```
 
+### Reconstruir, reproducir y verificar evidencia Fase 4
+
+`store reconstruct` recupera los bytes originales exactos sin parsear JSON. `store replay` revalida semánticamente cada registro mediante `interpret_payload` y emite los mismos bytes exactos; con `--manifest` escribe un manifiesto canónico de procedencia. Los destinos deben ser ficheros nuevos; la publicación combinada usa el manifiesto como marcador de commit final (no es atomicidad de dos ficheros). `store verify-replay` recalcula todo desde el almacén y puede comparar un fichero de salida byte a byte, reportando el primer offset distinto (base 0).
+
+```console
+# Reconstrucción exacta a stdout o fichero nuevo
+aegis store reconstruct ./lab.db <INGESTION_ID> --output ./reconstructed.jsonl
+# Replay exacto con manifiesto canónico como marcador de commit
+aegis store replay ./lab.db <INGESTION_ID> --output ./replayed.jsonl --manifest ./replay.json
+# Verificación independiente (informe texto o JSON; nunca muta entradas)
+aegis store verify-replay ./lab.db ./replay.json --output ./replayed.jsonl --format json
+```
+
 Tras cachear dependencias puede usarse `--offline`.
 
 ## Tests
@@ -280,7 +314,7 @@ cargo test --locked
 cargo build --release --locked
 ```
 
-Grupos (170 en total): unitarios lib (44), CLI ingest (11), CLI store (10), CLI validate (20), hashing API (8), ingest API (22), store API (23), validation API (32). Los tests crean bases/datasets temporales fuera del repositorio.
+Grupos (236 en total): unitarios lib (63), CLI ingest (11), CLI reconstruct (6), CLI replay (9), CLI store (10), CLI validate (20), CLI verify-replay (9), hashing API (8), ingest API (22), endurecimiento Fase 4 (4), reconstruct API (4), replay API (5), replay manifest (10), store API (23), validation API (32). Los tests crean bases/datasets temporales fuera del repositorio. El entorno y los resultados de benchmarks de la Fase 4 están en [docs/phase4/p4-8-report.md](docs/phase4/p4-8-report.md).
 
 ## Índice de documentación
 
@@ -288,13 +322,14 @@ Grupos (170 en total): unitarios lib (44), CLI ingest (11), CLI store (10), CLI 
 
 - **Arquitectura:** [overview](docs/architecture/overview.md), [Phase 3 design](docs/phase3/design.md), [source identity design](docs/phase3-2/source-identity-design.md)
 - **Investigación:** [docs/research/](docs/research/), [competitive analysis](docs/research/competitive-analysis.md), [originality analysis](docs/research/originality-analysis.md), [research log](docs/research/research-log.md)
-- **ADRs:** [docs/decisions/](docs/decisions/) (ADR-0001…0020), incluidos [ADR-0017](docs/decisions/0017-persistent-evidence-store.md), [ADR-0018](docs/decisions/0018-phase3-1-integrity-hardening.md), [ADR-0019](docs/decisions/0019-source-identity-and-immutability.md), [ADR-0020](docs/decisions/0020-explicit-legacy-migration-and-verification-hardening.md)
+- **ADRs:** [docs/decisions/](docs/decisions/) (ADR-0001…0021), incluidos [ADR-0017](docs/decisions/0017-persistent-evidence-store.md), [ADR-0018](docs/decisions/0018-phase3-1-integrity-hardening.md), [ADR-0019](docs/decisions/0019-source-identity-and-immutability.md), [ADR-0020](docs/decisions/0020-explicit-legacy-migration-and-verification-hardening.md), [ADR-0021](docs/decisions/0021-reconstruction-and-deterministic-replay.md)
+- **Replay y reconstrucción Fase 4:** [informe](docs/phase4/report.md), [arquitectura](docs/phase4/architecture.md), [contrato de reconstrucción](docs/phase4/reconstruction-contract.md), [contrato de replay](docs/phase4/replay-contract.md), [seguridad](docs/phase4/security-review.md), [matriz de tests](docs/phase4/test-matrix.md), [cierre P4-8 y benchmarks](docs/phase4/p4-8-report.md), [informes de implementación](docs/phase4/p4-0-report.md)
 - **Hardening Fase 3.2.1:** [informe](docs/phase3-2-1/report.md), [verificación](docs/phase3-2-1/verification-hardening.md), [contrato de migración](docs/phase3-2-1/migration-contract.md), [seguridad](docs/phase3-2-1/security-review.md), [matriz de tests](docs/phase3-2-1/test-matrix.md)
 - **Ingesta:** [Phase 2 design](docs/phase2/ingestion-design.md), [Phase 2.1](docs/phase2-1/report.md)
 - **Persistencia e integridad:** [integrity contract](docs/phase3/integrity-contract.md), [persistence schema](docs/phase3/persistence-schema.md), [checkpoint and resume](docs/phase3/checkpoint-and-resume.md), [Phase 3 report](docs/phase3/report.md), [Phase 3.1 report](docs/phase3-1/report.md)
-- **Seguridad:** [Fase 3](docs/phase3/security-review.md), [Fase 3.1](docs/phase3-1/report.md), [Fase 3.2](docs/phase3-2/security-review.md), [Fase 3.2.1](docs/phase3-2-1/security-review.md), [Fase 2](docs/phase2/security-review.md)
+- **Seguridad:** [Fase 4](docs/phase4/security-review.md), [Fase 3](docs/phase3/security-review.md), [Fase 3.1](docs/phase3-1/report.md), [Fase 3.2](docs/phase3-2/security-review.md), [Fase 3.2.1](docs/phase3-2-1/security-review.md), [Fase 2](docs/phase2/security-review.md)
 - **Auditorías:** [Fase 1](docs/audits/PHASE1-TECHNICAL-AUDIT.md), [Fase 3 y resoluciones](docs/audits/PHASE3-INDEPENDENT-AUDIT.md), [Fase 3.2 y remediación Fase 3.2.1](docs/audits/PHASE32-INDEPENDENT-AUDIT.md)
-- **Tests:** [Fase 3.2.1 test matrix](docs/phase3-2-1/test-matrix.md), [Fase 3.2 test matrix](docs/phase3-2/test-matrix.md), [Fase 3](docs/phase3/test-matrix.md), [Fase 2.1](docs/phase2-1/test-matrix.md), [testing strategy](docs/architecture/testing-strategy.md)
+- **Tests:** [Fase 4 test matrix](docs/phase4/test-matrix.md), [Fase 4 benchmarks y hardening](docs/phase4/p4-8-report.md), [Fase 3.2.1 test matrix](docs/phase3-2-1/test-matrix.md), [Fase 3.2 test matrix](docs/phase3-2/test-matrix.md), [Fase 3](docs/phase3/test-matrix.md), [Fase 2.1](docs/phase2-1/test-matrix.md), [testing strategy](docs/architecture/testing-strategy.md)
 - **Roadmap/riesgos:** [roadmap](docs/architecture/roadmap.md), [risks](docs/architecture/risks.md)
 
 La documentación histórica de Fases 0–3.1 está mayoritariamente en español y se conserva para trazabilidad; la documentación nueva está en inglés. El [informe Fase 3.2.1](docs/phase3-2-1/report.md) resume el estado actual en inglés; el [informe Fase 3.2](docs/phase3-2/report.md) es histórico de la Fase 3.2.
@@ -307,7 +342,7 @@ La documentación histórica de Fases 0–3.1 está mayoritariamente en español
 | 1 / 1.1 | Modelo evento/experimento, CLI de validación, hardening | Hecha |
 | 2 / 2.1 | Ingesta JSONL segura y hardening | Hecha |
 | 3 / 3.1 / 3.2 / 3.2.1 | Evidencia persistente, hashing, checkpoints, hardening, identidad de fuente, migración explícita | Hecha |
-| 4 | Replay determinista sobre evidencia persistida | No iniciada |
+| 4 | Reconstrucción/replay determinista exacto, manifiestos canónicos, publicación y verify-replay | Hecha |
 | 5 | Inyección controlada de fallos | No iniciada |
 | 6 | Diagnóstico basado en reglas y evidencia | No iniciada |
 | 7 | Interoperabilidad Sigma (diferida) | No iniciada |
@@ -319,10 +354,12 @@ No existe todavía release, servicio alojado ni dashboard.
 ## Seguridad y limitaciones
 
 - **No es un sistema de autenticación:** BLAKE3 sin clave detecta corrupción/inconsistencia, no autoría. Un atacante con escritura en SQLite puede reescribir evidencia y hashes coherentemente (AUDIT3-009); MAC/firma/anclaje externo es trabajo futuro.
+- **Límites de verificación Fase 4:** reconstrucción/replay/verify-replay abren SQLite en solo lectura y nunca reparan evidencia ni confían solo en columnas hash o valores del manifiesto. La evidencia legacy completa permanece `legacy_migrated_internal_only` con `source_contract`/`full_source_hash` nulos y nunca se promociona; BLAKE3 sin clave sigue sin aportar autenticidad frente a un escritor que reescriba toda la evidencia y los hashes (AUDIT3-009).
+- **La publicación no es atomicidad de dos ficheros:** `--output` + `--manifest` usa el manifiesto como marcador de commit final. Si falla la publicación del manifiesto tras publicar el output, se intenta limpiar el output recién publicado y la salida 26 `REPLAY_PUBLICATION_INCOMPLETE` informa de la limitación; una caída entre renombrados puede dejar output sin manifiesto (no confirmado) y temporales residuales. `stdout` no se puede revertir; con `--manifest`, un fallo/pipe roto en stdout no publica manifiesto (salida 26 para pipe roto, 3 para E/S no-pipe). Nunca se sobrescriben ni siguen ficheros/symlinks existentes; `verify-replay` asume directorios padre confiables del operador y solo detecta modificaciones posteriores del output cuando se invoca con `--output`.
 - **Identidad de fuente es detección, no snapshot:** el hash completo y los metadatos impiden completar silenciosamente con contenido cambiado, pero no hay snapshot/lease del SO; escrituras concurrentes pueden causar fallo explícito (`RESUME_SOURCE_CHANGED`, 16). Ingestas legacy v1 `in_progress` sin identidad de fuente no se reanudan (`SOURCE_IDENTITY_UNAVAILABLE`, 16). Los almacenes legacy solo se migran con `store migrate` explícito; `verify`/`inspect` devuelven `STORE_MIGRATION_REQUIRED` (21) sin escribir (incluidos ficheros de solo lectura). Los marcadores legacy son metadatos de compatibilidad sin autenticación, no un ancla de confianza frente a un escritor de la base de datos (AUDIT3-009).
 - **Modelo de confianza:** `--root` y `--store` son rutas explícitas confiables del operador; el contenido del dataset y la ruta relativa son no confiables y están acotados. Hardlinks/montajes dentro de la raíz siguen siendo límites del modelo.
 - **Sin confidencialidad en reposo:** SQLite/WAL están en claro; usar permisos del SO/cifrado de disco si se necesita.
-- **Sin red ni ejecución de comandos:** validación/ingesta no ejecutan contenido; `--store` no puede resolver al mismo fichero que el dataset (`STORE_DATASET_CONFLICT`, 3).
+- **Sin red ni ejecución de comandos:** validación, ingesta, reconstrucción, replay y verificación no ejecutan contenido ni reglas de detección; `--store` no puede resolver al mismo fichero que el dataset (`STORE_DATASET_CONFLICT`, 3).
 - **Sin afirmación de producción:** proyecto de laboratorio; sin fuzzing, verificación formal, auditoría externa ni escaneo de vulnerabilidades de dependencias completado. Las herramientas de seguridad no estaban disponibles localmente.
 
 Reporta problemas de seguridad en privado mediante [GitHub Security Advisories](https://github.com/Ghostalex07/AEGISRANGE/security/advisories/new) — ver [SECURITY.md](SECURITY.md).

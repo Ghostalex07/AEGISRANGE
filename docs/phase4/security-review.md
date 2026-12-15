@@ -1,6 +1,6 @@
 # Phase 4 — Security Review and Threat Model (Phase 4.1 Refinement)
 
-**Status:** design review; not implemented.
+**Status:** implemented review closure (P4-0..P4-8); see [p4-8-report.md](p4-8-report.md) for hardening tests, validation and benchmark results. The threat model and accepted limitations below are preserved; no external independent audit is claimed.
 
 ## 1. Trust boundaries and verification levels
 
@@ -33,8 +33,8 @@ Security distinctions: reconstruction correctness = bytes match stored frames; e
 | Database writer rewrites evidence+hashes+source identity+manifest coherently | No keyed authenticity; AUDIT3-009 | Accepted limitation |
 | Writer changes DB between pre-check and emission | One SQLite read transaction snapshot for both passes; recheck hashes while emitting | Mitigated within SQLite snapshot model; malicious kernel/connection out of scope |
 | Corrupted/tampered canonical manifest formatting | Producer emits canonical bytes; verify-replay parses semantically and recomputes canonical body/hash; equivalent pretty/reordered JSON accepted only if hashes/IDs recompute correctly; canonical-byte check is stricter optional/golden diagnostic | Mitigated |
-| Path traversal/symlink/existing output or manifest target | Explicit operator paths; targets must be absent/distinct/non-symlink; temp sibling created exclusive `O_CREAT|O_EXCL|O_NOFOLLOW`; no-replace rename; no `--force`; reject same physical file as store/source; never delete existing files | Prevented for overwrite/final symlink; parent dir trust declared |
-| Output/manifest same path or collision with store/source | Reject before temp creation/publish; compare path and physical identity; no existing target allowed | Prevented |
+| Path traversal/symlink/existing output or manifest target | Explicit operator paths; targets must be absent/distinct/non-symlink; temp sibling created exclusively with `OpenOptions::create_new` (`O_CREAT|O_EXCL` at a new hidden sibling path; no explicit `O_NOFOLLOW` flag is set, and an exclusively created new leaf cannot already be a symlink); no-replace rename; no `--force`; reject unresolved target collisions with the store; never delete existing files | Prevented for overwrite/final symlink; parent dir trust declared |
+| Output/manifest same path or collision with store/source | Reject before temp creation/publish; compare canonical parent directory + filename for target collision (covering path aliases) and require absent targets; store collision rejected; existing source dataset target is refused as an existing file | Prevented |
 | Output published, manifest publication fails | Manifest-last commit marker: manifest absent means output uncommitted; attempt remove just-published output (created by us via no-replace); if cleanup fails report path; distinct exit 26 `REPLAY_PUBLICATION_INCOMPLETE`; never claim two-file atomicity | Explicit incomplete failure mode |
 | Process killed between output and manifest publish | Output without manifest = uncommitted; temp files may remain; rerun from scratch/new paths; no false manifest | Accepted/limitation, identifiable |
 | Disk full/filesystem error/injected write failure | Temp file removal best-effort; no target published if before publish; if after output publish, exit 26/cleanup best-effort; non-zero exit; no manifest on failed replay | Mitigated/detected |
@@ -52,7 +52,7 @@ Security distinctions: reconstruction correctness = bytes match stored frames; e
 - **Manifest only:** unsupported (replay always emits bytes).
 - **stdout only:** pre-verify; raw bytes; existing BrokenPipe policy; no manifest.
 - **stdout + manifest:** pre-verify; emit stdout; manifest only after complete stdout write/flush; stdout failure/broken pipe → no manifest, exit 26 when manifest requested; cannot rollback stdout.
-- Temp files are same-parent/same-filesystem, exclusive/no-follow; file `sync_all` before rename; parent-dir fsync attempted, failure reported (exit 3 or 26 in combined publish after output). Existing targets never overwritten.
+- Temp files are same-parent/same-filesystem, created exclusively with `OpenOptions::create_new` on a new hidden sibling path (so the leaf cannot be a pre-existing symlink; no explicit `O_NOFOLLOW` flag); file `sync_all` before rename; parent-dir fsync attempted, failure reported (exit 3 or 26 in combined publish after output). Existing targets never overwritten.
 
 ## 4. Non-negotiable invariants
 
@@ -70,7 +70,7 @@ Security distinctions: reconstruction correctness = bytes match stored frames; e
 4. No confidentiality/encryption; raw telemetry to stdout/file controlled by operator.
 5. No resumable replay; interruption requires rerun; crash can leave temp files/uncommitted output (manifest absent).
 6. Output/manifest parent directories are operator-trusted; no malicious-parent protection.
-7. No fuzzing/formal/external security scans; proposed tests/benchmarks only.
+7. No fuzzing/formal/external security scans; local hardening tests and real single-run release-binary benchmarks are recorded in [p4-8-report.md](p4-8-report.md). Parent directory trust for output/manifest paths remains operator responsibility (malicious concurrent filesystem actors are outside the model).
 8. Future replay history/authenticity/anchors deferred.
 
 ## 6. Deferred security work

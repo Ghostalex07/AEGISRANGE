@@ -1,6 +1,6 @@
 # Phase 4 — Replay Contract
 
-**Status:** proposed design (Phase 4.1 refinement), not implemented. Normative proposals for review.
+**Status:** implemented in Phase 4 (canonical manifest, exact-byte replay, manifest-last publication, independent verify-replay); see [p4-8-report.md](p4-8-report.md). Normative contract remains in force.
 
 ## 1. Terminology and semantics
 

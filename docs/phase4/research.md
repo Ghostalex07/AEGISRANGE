@@ -1,6 +1,6 @@
 # Phase 4 — Research Notes and Differentiation
 
-**Status:** design research; accessed 2026-12-15 unless noted. This is focused engineering research, not a systematic literature review.
+**Status:** design research (accessed 2026-12-15 unless noted) with Phase 4 implementation benchmark closure; see [p4-8-report.md](p4-8-report.md) for measured Linux/rustc environment, workloads, timings/RSS and manifest hashes. This is focused engineering research, not a systematic literature review.
 
 ## 1. External references consulted
 
@@ -58,4 +58,4 @@ The continuation review did not require a new architecture; it added explicit ca
 
 - No academic paper or external implementation was copied or benchmarked; this design is based on the project contracts and the public documentation above.
 - Re-validate SQLite read-only open API details during implementation with the pinned `rusqlite 0.44.0`/`libsqlite3-sys` version; no new dependencies are proposed.
-- Benchmark numbers and actual performance will only be reported after implementation; no fabricated throughput/RSS claims are made here.
+- Benchmark numbers and actual performance are reported only from the executed release-binary measurements in [p4-8-report.md](p4-8-report.md) (empty/1/1000/100k records, ~1 MiB single record, CRLF-heavy, migrated legacy); no fabricated throughput/RSS claims are made here.

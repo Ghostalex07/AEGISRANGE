@@ -9,7 +9,7 @@
 
 > Local-first telemetry integrity and detection engineering lab — preserve exact evidence bytes, verify what the pipeline actually observed, and locate the first stage where observability or detection breaks.
 
-**Status:** Phases 0–3.2.1 implemented. **170 tests passing locally.** Phase 4 is **design only/proposed** (not implemented): see [docs/phase4/report.md](docs/phase4/report.md) and [ADR-0021](docs/decisions/0021-reconstruction-and-deterministic-replay.md).
+**Status:** Phases 0–4 implemented. **236 tests passing locally.** Phase 4 adds exact-byte reconstruction, deterministic exact-byte replay with canonical manifests, manifest-last publication and independent `verify-replay`: see [docs/phase4/p4-8-report.md](docs/phase4/p4-8-report.md) and [ADR-0021](docs/decisions/0021-reconstruction-and-deterministic-replay.md).
 
 ---
 
@@ -85,10 +85,12 @@ AEGISRANGE approaches telemetry as a pipeline and produces verifiable evidence a
 | Versioned hashing | BLAKE3-256 with separated domains (`aegis.raw.payload.v1`, `aegis.raw.evidence.v1`, `aegis.raw.prefix.v1`, `aegis.config.v1`, `aegis.ingestion.v1`, `aegis.raw.source.v1`) |
 | Source identity (Phases 3.2 / 3.2.1) | Full source hash (`aegis.source.v1`) established before ingestion, verified before every resume and at completion (including EOF-covering `in_progress`/`failed` states in `verify`); metadata checks for early concurrent-mutation detection; orphan detection across all five child tables; explicit `store migrate` for legacy stores (`STORE_MIGRATION_REQUIRED`, exit 21) |
 | Integrity verification | `store verify` detects payload/evidence/hash corruption, metadata tampering, impossible states/checkpoints, orphan rows, source identity tampering and version incompatibility — without auto-repair |
+| Exact reconstruction & replay (Phase 4) | Read-only SQLite snapshots reconstruct exact bytes (`store reconstruct`); exact-byte replay with semantic revalidation via `interpret_payload` (`store replay`); canonical manifest with `manifest_hash`/`replay_id`; modern `modern_source_verified` vs migrated `legacy_migrated_internal_only` levels; no legacy upgrade |
+| Replay publication & verification | Exclusive same-parent temp files, no-replace publication, manifest-last commit marker for `--output` + `--manifest` (exit 26 on incomplete publication); `store verify-replay` independently recomputes evidence/manifest and reports first differing output byte in text/JSON without mutating inputs |
 | Deterministic identity | Canonical logical dataset path + semantic configuration fingerprint → `ing_` + 128-bit hex id; no timestamps in identity |
 | Local privacy | No network, no cloud, no execution of dataset content, no elevated privileges required for processing; `#![forbid(unsafe_code)]` in this crate |
 
-> Scope reminder: normalized event derivation, replay, fault injection, diagnosis engine and Sigma integration are **not implemented yet** and belong to later phases. AEGISRANGE is not a full detection engine today.
+> Scope reminder: Phase 4 implements exact-byte reconstruction and replay (not detection execution). Normalized event derivation, controlled fault injection, diagnosis engine and Sigma integration are **not implemented yet** and belong to later phases. AEGISRANGE is not a full detection engine today.
 
 ---
 
@@ -141,6 +143,10 @@ flowchart LR
     HASH --> STORE
     STORE --> VER[store verify]
     STORE --> INS[store inspect]
+    STORE --> REC[store reconstruct / replay]
+    REC --> MAN[Canonical manifest]
+    STORE --> VRF[store verify-replay]
+    MAN --> VRF
     VER --> OUT[Structured JSON/text status]
     INS --> OUT
 ```
@@ -154,8 +160,12 @@ flowchart LR
 | `src/safe_path.rs` | Explicit-root safe opening (`openat2`/fallback `openat`, `fstat`, `O_NOFOLLOW`) |
 | `src/validation.rs` | Schema/version classification, duplicate-key rejection, JSON depth, semantic checks, `ValidDocument` boundary |
 | `src/hashing.rs` | Versioned hash domains for payload, evidence, prefix, source, config and ingestion id |
-| `src/store.rs` | SQLite schema/migrations, transactions, checkpoints, resume verification, `verify` and `inspect` |
-| `src/cli.rs` | `aegis validate`, `aegis ingest`, `aegis store init|verify|inspect`; controlled stdin/stdout/stderr exit policy |
+| `src/store.rs` | SQLite schema/migrations, transactions, checkpoints, resume verification, `verify`, `inspect`, read-only open helper |
+| `src/reconstruct.rs` | Read-only snapshot, ordered evidence frame validation, eligibility/verification levels, exact-byte reconstruction |
+| `src/replay_manifest.rs` | Strict canonical manifest codec/parser/schema, manifest hash and replay ID derivation |
+| `src/replay.rs` | `ReplaySource`, semantic revalidation replay, streaming output comparison and independent verify-replay |
+| `src/publication.rs` | Exclusive temp files, no-replace publication, manifest-last combined protocol and incomplete-publication cleanup |
+| `src/cli.rs` | `aegis validate`, `aegis ingest`, `aegis store init|reconstruct|replay|verify-replay|migrate|verify|inspect`; controlled stdin/stdout/stderr exit policy |
 
 ---
 
@@ -187,9 +197,10 @@ Detailed contracts: [integrity contract](docs/phase3/integrity-contract.md), [pe
 | 3 | Completed | Persistent SQLite evidence store, BLAKE3 contract, checkpoints, resume, `store verify|inspect` |
 | 3.1 | Completed | Integrity hardening: metadata binding, state/checkpoint invariants, resume pre-verification, orphan detection, schema/canonical-path guards |
 | 3.2 / 3.2.1 | Completed | Source identity (`full_source_hash`, `aegis.source.v1`); Phase 3.2.1 verification/migration hardening: EOF source-hash checks for all states, orphan detection in all tables, explicit `store migrate`, trust-model documentation |
-| 4+ | Not started | Replay/fault injection/diagnosis/Sigma/Linux collector/release quality phases |
+| 4 | Completed | Exact-byte reconstruction, deterministic exact-byte replay with semantic revalidation, canonical manifest, manifest-last publication, independent `verify-replay`, hardening and benchmarks |
+| 5+ | Not started | Controlled fault injection/diagnosis/Sigma/Linux collector/release quality phases |
 
-**Tests:** 170 passing locally (`cargo test --locked`): 44 library unit tests and integration suites for CLI, hashing, ingestion, store and validation. No fuzzing, formal verification or coverage percentage is claimed.
+**Tests:** 236 passing locally (`cargo test --locked`): 63 library unit tests and integration suites for CLI, hashing, ingestion, store, validation, reconstruction, replay, manifests, publication and hardening. No fuzzing, formal verification or coverage percentage is claimed.
 
 ---
 
@@ -252,6 +263,12 @@ cargo run --locked -- ingest --root fixtures/ingest --store /tmp/aegis.db --form
 cargo run --locked -- store verify /tmp/aegis.db --format json
 cargo run --locked -- store inspect /tmp/aegis.db --format json
 
+# Phase 4: reconstruct/replay from stored evidence (read-only SQLite snapshot)
+# Use the ingestion_id reported by ingest (ing_...)
+cargo run --locked -- store reconstruct /tmp/aegis.db <INGESTION_ID>
+cargo run --locked -- store replay /tmp/aegis.db <INGESTION_ID> --output /tmp/replayed.jsonl --manifest /tmp/replay-manifest.json
+cargo run --locked -- store verify-replay /tmp/aegis.db /tmp/replay-manifest.json --output /tmp/replayed.jsonl --format json
+
 # Legacy stores require explicit migration; verify/inspect never migrate implicitly:
 cargo run --locked -- store verify /tmp/legacy-aegis.db --format json
 # exit 21: {"status":"migration_required",...,"issues":[{"code":"STORE_MIGRATION_REQUIRED",...}]}
@@ -288,6 +305,11 @@ Example store verification result:
 | 19 | Previous ingestion failed and is not resumable |
 | 20 | Store write error |
 | 21 | Legacy store migration required (`store verify`/`inspect`/`init` do not auto-migrate; run `store migrate`) |
+| 22 | Ingestion ID not found |
+| 23 | Ingestion not complete/eligible (partial, failed, legacy partial) |
+| 24 | Replay manifest invalid (syntax, schema, contracts, prohibited values) |
+| 25 | Replay verification failed (hash/id/field/level/output mismatch) |
+| 26 | Replay publication incomplete (manifest-last failure after output publication or stdout+manifest failure; cleanup/status reported) |
 
 ---
 
@@ -331,7 +353,20 @@ aegis store verify ./legacy.db --format json
 aegis store inspect ./legacy.db --format json
 ```
 
-### 5. Run with local offline toolchain
+### 5. Reconstruct, replay and verify Phase 4 evidence
+
+`store reconstruct` recovers the exact original bytes from stored frames without JSON parsing. `store replay` semantically revalidates each record through `interpret_payload` and emits the same exact bytes; with `--manifest` it writes a canonical provenance manifest. Output and manifest targets must be new files; combined publication uses the manifest as the last commit marker (not two-file atomicity). `store verify-replay` independently recomputes everything from the store and can compare an output file byte-by-byte, reporting the first differing 0-based offset.
+
+```console
+# Exact reconstruction to stdout or a new file
+aegis store reconstruct ./lab.db <INGESTION_ID> --output ./reconstructed.jsonl
+# Exact-byte replay with canonical manifest commit marker
+aegis store replay ./lab.db <INGESTION_ID> --output ./replayed.jsonl --manifest ./replay.json
+# Independent verification (text or JSON report; never mutates inputs)
+aegis store verify-replay ./lab.db ./replay.json --output ./replayed.jsonl --format json
+```
+
+### 6. Run with local offline toolchain
 
 All core functionality is local and synchronous; `--offline` works after dependencies are cached:
 
@@ -350,7 +385,7 @@ cargo test --locked
 cargo build --release --locked
 ```
 
-Test groups (170 total): unit tests (44), CLI ingest (11), CLI store (10), CLI validate (20), hashing API (8), ingest API (22), store API (23), validation API (32). Test fixtures live under `fixtures/`; tests create temporary stores/datasets outside the repository.
+Test groups (236 total): library unit tests (63), CLI ingest (11), CLI reconstruct (6), CLI replay (9), CLI store (10), CLI validate (20), CLI verify-replay (9), hashing API (8), ingest API (22), Phase 4 hardening (4), reconstruct API (4), replay API (5), replay manifest (10), store API (23), validation API (32). Test fixtures live under `fixtures/`; tests create temporary stores/datasets outside the repository. Phase 4 benchmark environment/results are recorded in [docs/phase4/p4-8-report.md](docs/phase4/p4-8-report.md).
 
 ---
 
@@ -360,13 +395,14 @@ The central English index is [docs/README.md](docs/README.md). Key entry points:
 
 - **Architecture and overview:** [docs/architecture/overview.md](docs/architecture/overview.md), [Phase 3 design](docs/phase3/design.md), [source identity design](docs/phase3-2/source-identity-design.md)
 - **Research and prior art:** [docs/research/](docs/research/), [competitive analysis](docs/research/competitive-analysis.md), [originality analysis](docs/research/originality-analysis.md), [Rust ecosystem](docs/research/rust-ecosystem.md), [research log](docs/research/research-log.md)
-- **Architecture Decision Records:** [docs/decisions/](docs/decisions/) (ADR-0001…0020), including [ADR-0017 store](docs/decisions/0017-persistent-evidence-store.md), [ADR-0018 Phase 3.1](docs/decisions/0018-phase3-1-integrity-hardening.md), [ADR-0019 source identity](docs/decisions/0019-source-identity-and-immutability.md), [ADR-0020 explicit migration](docs/decisions/0020-explicit-legacy-migration-and-verification-hardening.md)
+- **Architecture Decision Records:** [docs/decisions/](docs/decisions/) (ADR-0001…0021), including [ADR-0017 store](docs/decisions/0017-persistent-evidence-store.md), [ADR-0018 Phase 3.1](docs/decisions/0018-phase3-1-integrity-hardening.md), [ADR-0019 source identity](docs/decisions/0019-source-identity-and-immutability.md), [ADR-0020 explicit migration](docs/decisions/0020-explicit-legacy-migration-and-verification-hardening.md), [ADR-0021 Phase 4 replay](docs/decisions/0021-reconstruction-and-deterministic-replay.md)
+- **Phase 4 replay and reconstruction:** [report](docs/phase4/report.md), [architecture](docs/phase4/architecture.md), [reconstruction contract](docs/phase4/reconstruction-contract.md), [replay contract](docs/phase4/replay-contract.md), [security review](docs/phase4/security-review.md), [test matrix](docs/phase4/test-matrix.md), [P4-8 closure and benchmarks](docs/phase4/p4-8-report.md), [implementation reports](docs/phase4/p4-0-report.md)
 - **Phase 3.2.1 hardening:** [report](docs/phase3-2-1/report.md), [verification hardening](docs/phase3-2-1/verification-hardening.md), [migration contract](docs/phase3-2-1/migration-contract.md), [security review](docs/phase3-2-1/security-review.md), [test matrix](docs/phase3-2-1/test-matrix.md)
 - **Ingestion:** [Phase 2 design](docs/phase2/ingestion-design.md), [Phase 2.1 hardening](docs/phase2-1/report.md)
 - **Persistence and integrity:** [integrity contract](docs/phase3/integrity-contract.md), [persistence schema](docs/phase3/persistence-schema.md), [checkpoint and resume](docs/phase3/checkpoint-and-resume.md), [Phase 3 report](docs/phase3/report.md), [Phase 3.1 report](docs/phase3-1/report.md)
 - **Security reviews:** [Phase 3 security review](docs/phase3/security-review.md), [Phase 3.1 security review](docs/phase3-1/report.md), [Phase 3.2 security review](docs/phase3-2/security-review.md), [Phase 3.2.1 security review](docs/phase3-2-1/security-review.md), [Phase 2 security review](docs/phase2/security-review.md)
 - **Audits:** [Phase 1 audit](docs/audits/PHASE1-TECHNICAL-AUDIT.md), [Phase 3 independent audit and resolutions](docs/audits/PHASE3-INDEPENDENT-AUDIT.md), [Phase 3.2 independent audit and Phase 3.2.1 remediation](docs/audits/PHASE32-INDEPENDENT-AUDIT.md)
-- **Testing:** [Phase 3.2.1 test matrix](docs/phase3-2-1/test-matrix.md), [Phase 3.2 test matrix](docs/phase3-2/test-matrix.md), [Phase 3 test matrix](docs/phase3/test-matrix.md), [Phase 2.1 test matrix](docs/phase2-1/test-matrix.md), [testing strategy](docs/architecture/testing-strategy.md)
+- **Testing:** [Phase 4 test matrix](docs/phase4/test-matrix.md), [Phase 4 benchmarks and hardening](docs/phase4/p4-8-report.md), [Phase 3.2.1 test matrix](docs/phase3-2-1/test-matrix.md), [Phase 3.2 test matrix](docs/phase3-2/test-matrix.md), [Phase 3 test matrix](docs/phase3/test-matrix.md), [Phase 2.1 test matrix](docs/phase2-1/test-matrix.md), [testing strategy](docs/architecture/testing-strategy.md)
 - **Roadmap and risks:** [docs/architecture/roadmap.md](docs/architecture/roadmap.md), [docs/architecture/risks.md](docs/architecture/risks.md)
 
 Historical Phase 0–3.1 documents are primarily in Spanish and are preserved for audit traceability; newer documentation is in English. The [Phase 3.2.1 report](docs/phase3-2-1/report.md) summarizes current status in English; the [Phase 3.2 report](docs/phase3-2/report.md) is historical for Phase 3.2.
@@ -381,7 +417,7 @@ Historical Phase 0–3.1 documents are primarily in Spanish and are preserved fo
 | 1 / 1.1 | Event/experiment model, validation CLI, hardening | Done |
 | 2 / 2.1 | Safe JSONL ingestion and hardening | Done |
 | 3 / 3.1 / 3.2 / 3.2.1 | Persistent evidence, hashing, checkpoints, integrity hardening, source identity, explicit migration | Done |
-| 4 | Deterministic replay over persisted evidence | Not started |
+| 4 | Deterministic reconstruction/replay over persisted evidence, canonical manifests, publication and verify-replay | Done |
 | 5 | Controlled fault injection | Not started |
 | 6 | Rule-based diagnosis with evidence | Not started |
 | 7 | Sigma interoperability (deferred) | Not started |
@@ -398,7 +434,9 @@ No release artifact, hosted service or dashboard exists yet.
 - **Source identity is detection, not a snapshot:** full source hashing and metadata checks prevent silent completion on changed content, but there is no OS snapshot/lease; concurrent writes may cause explicit failure (`RESUME_SOURCE_CHANGED`, 16). Legacy v1 in-progress ingestions without source identity cannot be resumed (`SOURCE_IDENTITY_UNAVAILABLE`, 16). Legacy stores are migrated only via explicit `store migrate`; verify/inspect on a legacy store return `STORE_MIGRATION_REQUIRED` (21) without writing (including read-only files). Legacy markers are unauthenticated compatibility metadata, not a trust anchor against a database writer (AUDIT3-009).
 - **Trust model:** the `--root` directory and `--store` path are explicit operator-trusted paths; dataset content and relative paths are untrusted and bounds-checked. Hardlinks/mounts inside the root remain trust-boundary limits.
 - **No confidentiality at rest:** SQLite/WAL files are plaintext; rely on OS permissions/disk encryption if needed.
-- **No network / no command execution:** validation and ingestion do not execute dataset content. The CLI opens only local files; `--store` must not resolve to the same file as the dataset (`STORE_DATASET_CONFLICT`, 3).
+- **Phase 4 verification boundaries:** reconstruction/replay/verify-replay open SQLite read-only and never repair evidence or trust stored hash columns or manifest values alone. Legacy complete evidence stays `legacy_migrated_internal_only` with null `source_contract`/`full_source_hash` and is never upgraded; unkeyed BLAKE3 still provides no authenticity against a writer rewriting all evidence and hashes (AUDIT3-009).
+- **Publication is not two-file atomicity:** combined `--output` + `--manifest` uses a manifest-last commit marker. If manifest publication fails after output publication, cleanup of the just-published output is attempted and exit 26 `REPLAY_PUBLICATION_INCOMPLETE` reports the limitation; a crash between renames can leave output without manifest (uncommitted) and temp files may remain. `stdout` cannot be rolled back; with `--manifest`, failed/broken stdout writes no manifest (exit 26 for broken pipe, 3 for non-pipe I/O). Existing files and symlinks are never overwritten or followed; `verify-replay` expects operator-trusted parent directories and detects later output modification only when explicitly invoked with `--output`.
+- **No network / no command execution:** validation, ingestion, reconstruction, replay and verification do not execute dataset content or detection rules. The CLI opens only local files; `--store` must not resolve to the same file as the dataset (`STORE_DATASET_CONFLICT`, 3).
 - **No production-readiness claim:** this is a lab/experimental engineering project; no fuzzing, formal verification, external security audit or dependency vulnerability scan has been completed. Security tools `cargo-audit`, `cargo-deny`, `gitleaks`, `trivy` were unavailable locally.
 
 Please report security issues privately via [GitHub Security Advisories](https://github.com/Ghostalex07/AEGISRANGE/security/advisories/new) — see [SECURITY.md](SECURITY.md).

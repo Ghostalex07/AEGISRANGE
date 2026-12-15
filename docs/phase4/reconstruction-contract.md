@@ -1,6 +1,6 @@
 # Phase 4 — Reconstruction Contract
 
-**Status:** proposed design, not implemented. Byte semantics are exact and testable; all limits below are proposals unless marked existing.
+**Status:** implemented in Phase 4 (exact reconstruction, snapshot/frame validation, verification levels); see [p4-8-report.md](p4-8-report.md). Byte semantics remain exact and normative.
 
 ## 1. Definition of exact reconstruction
 

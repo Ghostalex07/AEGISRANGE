@@ -15,10 +15,11 @@ English is the primary language for current project documentation. Historical Ph
 - [Phase 3.2.1 Security Review](phase3-2-1/security-review.md)
 - [Phase 3.2.1 Test Matrix](phase3-2-1/test-matrix.md)
 - [Phase 3.2 Security Review](phase3-2/security-review.md)
+- [Phase 4 Closure Report and Benchmarks](phase4/p4-8-report.md) — implemented reconstruction/replay/verify-replay, hardening and measured results
 
-## Phase 4 design (Phase 4.1 refined, proposed, not implemented)
+## Phase 4 implementation (Phase 4.1 contracts, implemented)
 
-- [Phase 4 Report](phase4/report.md) — deterministic reconstruction and exact-byte replay design overview (Phase 4.1 refined)
+- [Phase 4 Report](phase4/report.md) — design overview with Phase 4 implementation closure
 - [Phase 4 Architecture](phase4/architecture.md)
 - [Reconstruction Contract](phase4/reconstruction-contract.md)
 - [Replay Contract](phase4/replay-contract.md)
@@ -26,8 +27,9 @@ English is the primary language for current project documentation. Historical Ph
 - [Security Review](phase4/security-review.md)
 - [Test Matrix](phase4/test-matrix.md)
 - [Implementation Plan](phase4/implementation-plan.md)
-- [Research Notes](phase4/research.md)
-- [ADR-0021: Deterministic Reconstruction and Stateless Replay (proposed)](decisions/0021-reconstruction-and-deterministic-replay.md)
+- [Research Notes and Benchmarks](phase4/research.md)
+- [ADR-0021: Deterministic Reconstruction and Stateless Replay (accepted)](decisions/0021-reconstruction-and-deterministic-replay.md)
+- Implementation reports: [P4-0](phase4/p4-0-report.md), [P4-1](phase4/p4-1-report.md), [P4-2](phase4/p4-2-report.md), [P4-3](phase4/p4-3-report.md), [P4-4](phase4/p4-4-report.md), [P4-5](phase4/p4-5-report.md), [P4-6](phase4/p4-6-report.md), [P4-7](phase4/p4-7-report.md), [P4-8](phase4/p4-8-report.md)
 
 ## Architecture and roadmap
 
@@ -72,7 +74,7 @@ All ADRs live in [docs/decisions/](decisions/):
 - [ADR-0018](decisions/0018-phase3-1-integrity-hardening.md) — Phase 3.1 integrity hardening
 - [ADR-0019](decisions/0019-source-identity-and-immutability.md) — Phase 3.2 source identity and immutability
 - [ADR-0020](decisions/0020-explicit-legacy-migration-and-verification-hardening.md) — Phase 3.2.1 explicit legacy migration and verification hardening
-- [ADR-0021](decisions/0021-reconstruction-and-deterministic-replay.md) — Phase 4 deterministic reconstruction and stateless replay (proposed, not implemented)
+- [ADR-0021](decisions/0021-reconstruction-and-deterministic-replay.md) — Phase 4 deterministic reconstruction and stateless replay (accepted, implemented)
 
 ## Ingestion
 

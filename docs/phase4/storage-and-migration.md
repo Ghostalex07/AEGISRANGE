@@ -1,6 +1,6 @@
 # Phase 4 — Storage and Migration Design
 
-**Status:** proposed design, not implemented. This document explicitly recommends **no SQLite schema change in Phase 4**.
+**Status:** implemented in Phase 4 with **no SQLite schema change**; see [p4-8-report.md](p4-8-report.md). Read-only access and explicit legacy migration behavior are unchanged.
 
 ## 1. Decision: no new SQLite tables in Phase 4
 

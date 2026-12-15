@@ -1,6 +1,6 @@
 # Phase 4 — Implementation Plan (Phase 4.1 Refinement)
 
-**Status:** proposed plan only; no code changes performed. Steps are TDD, small, independently reviewable; no SQLite schema change in any step. If a step appears to need a schema change, stop and require a new ADR/migration design.
+**Status:** implemented (P4-0..P4-8 complete); final validation/benchmarks and limitations are recorded in [p4-8-report.md](p4-8-report.md). Steps remained TDD and independently reviewable; no SQLite schema change or migration was made. Historical plan text is preserved below.
 
 ## P4-0 — Baseline, contracts and test fixtures (no production code)
 
@@ -99,4 +99,4 @@
 - Publication semantics/primitives before output+manifest CLI (P4-3/P4-6).
 - Legacy eligibility/verification-level tests before replay implementation (P4-2).
 - Verification never trusts manifest fields (P4-7).
-- No implementation starts until design review approves; no schema migration planned in Phase 4.
+- No schema migration planned or implemented in Phase 4; implementation was completed under the Phase 4.1 design and ADR-0021 is accepted with implementation evidence in [p4-8-report.md](p4-8-report.md).

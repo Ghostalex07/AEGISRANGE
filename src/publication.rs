@@ -624,6 +624,38 @@ mod tests {
     }
 
     #[test]
+    fn output_build_failure_before_publish_cleans_temps_and_sibling_temp_is_same_parent() {
+        let dir = tempdir().expect("tempdir");
+        let (store, output, manifest) = create_pair(dir.path());
+        let staged = AtomicNewFile::create(&output, &store).expect("output temp");
+        assert_eq!(
+            staged.temp.as_ref().and_then(|path| path.parent()),
+            output.parent()
+        );
+        drop(staged);
+        let error = build_and_publish_replay_pair(
+            &output,
+            &manifest,
+            &store,
+            |writer| -> Result<(), Phase4Error> {
+                writer.write_all(b"partial").expect("write partial output");
+                Err(Phase4Error::Io {
+                    message: "injected output temp failure".to_owned(),
+                })
+            },
+            |_, _| Ok(()),
+        )
+        .expect_err("output staging failure");
+        assert_eq!(error.exit_code(), 3);
+        assert!(!output.exists());
+        assert!(!manifest.exists());
+        for entry in fs::read_dir(dir.path()).expect("read dir") {
+            let name = entry.expect("entry").file_name();
+            assert!(!name.to_string_lossy().contains(".aegis-tmp"));
+        }
+    }
+
+    #[test]
     fn rejects_same_target_alias_store_collision_and_orphan_temp_collision() {
         let dir = tempdir().expect("tempdir");
         let (store, output, _manifest) = create_pair(dir.path());

@@ -1,6 +1,6 @@
 # Phase 4 — Architecture (Phase 4.1 Refinement)
 
-**Status:** proposed design, not implemented. Refines the initial Phase 4 proposal with canonical manifest serialization, two-file publication protocol, explicit verification levels and fixed terminology.
+**Status:** implemented in Phase 4 (P4-0..P4-8); see [p4-8-report.md](p4-8-report.md). This document preserves the refined Phase 4.1 design: canonical manifest serialization, manifest-last publication protocol, explicit verification levels and fixed terminology.
 
 ## 1. Design principles and terminology
 

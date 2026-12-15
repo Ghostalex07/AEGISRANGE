@@ -5,7 +5,9 @@ use crate::hashing::{
     record_hash,
 };
 use crate::jsonl::Terminator;
-use crate::store::{StoreError, open_read_only_connection};
+use crate::store::{
+    StoreError, find_orphan_rows, ingestion_metadata_issues, open_read_only_connection,
+};
 use crate::validation::{
     EXIT_INGESTION_NOT_COMPLETE, EXIT_INGESTION_NOT_FOUND, EXIT_IO, EXIT_REPLAY_MANIFEST_INVALID,
     EXIT_REPLAY_PUBLICATION_INCOMPLETE, EXIT_REPLAY_VERIFICATION_FAILED,
@@ -158,6 +160,9 @@ struct IngestionMeta {
     ingestion_id: String,
     dataset_path: String,
     config_fingerprint: String,
+    max_file_bytes: i64,
+    max_record_bytes: i64,
+    max_records: i64,
     initial_source_size: i64,
     status: String,
     complete: i64,
@@ -233,7 +238,8 @@ fn is_blake3_hash(value: &str) -> bool {
 
 fn load_ingestion(conn: &Connection, ingestion_id: &str) -> Result<IngestionMeta, Phase4Error> {
     conn.query_row(
-        "SELECT ingestion_id, dataset_path, config_fingerprint, initial_source_size,
+        "SELECT ingestion_id, dataset_path, config_fingerprint,
+                max_file_bytes, max_record_bytes, max_records, initial_source_size,
                 status, complete, failure_code, failure_message
          FROM ingestions WHERE ingestion_id = ?1",
         params![ingestion_id],
@@ -242,11 +248,14 @@ fn load_ingestion(conn: &Connection, ingestion_id: &str) -> Result<IngestionMeta
                 ingestion_id: row.get(0)?,
                 dataset_path: row.get(1)?,
                 config_fingerprint: row.get(2)?,
-                initial_source_size: row.get(3)?,
-                status: row.get(4)?,
-                complete: row.get(5)?,
-                failure_code: row.get(6)?,
-                failure_message: row.get(7)?,
+                max_file_bytes: row.get(3)?,
+                max_record_bytes: row.get(4)?,
+                max_records: row.get(5)?,
+                initial_source_size: row.get(6)?,
+                status: row.get(7)?,
+                complete: row.get(8)?,
+                failure_code: row.get(9)?,
+                failure_message: row.get(10)?,
             })
         },
     )
@@ -404,6 +413,34 @@ where
     F: FnMut(&EvidenceFrame) -> Result<(), Phase4Error>,
 {
     let ingestion = load_ingestion(conn, ingestion_id)?;
+    if let Some((code, message)) = ingestion_metadata_issues(
+        &ingestion.ingestion_id,
+        &ingestion.dataset_path,
+        &ingestion.config_fingerprint,
+        ingestion.max_file_bytes,
+        ingestion.max_record_bytes,
+        ingestion.max_records,
+    )
+    .into_iter()
+    .next()
+    {
+        return Err(Phase4Error::EvidenceMetadata {
+            message: format!("{code}: {message}"),
+        });
+    }
+    if let Some(issue) = find_orphan_rows(conn)
+        .map_err(Phase4Error::Store)?
+        .into_iter()
+        .next()
+    {
+        let label = issue.ingestion_id.as_deref().unwrap_or("<NULL>");
+        return Err(Phase4Error::EvidenceMetadata {
+            message: format!(
+                "{}: {} {} row(s) reference missing ingestion '{label}'",
+                issue.code, issue.count, issue.table
+            ),
+        });
+    }
     match ingestion.status.as_str() {
         "failed" => {
             return Err(Phase4Error::IngestionNotComplete {

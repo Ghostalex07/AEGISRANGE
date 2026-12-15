@@ -2082,10 +2082,16 @@ impl StoredFrame {
     }
 }
 
-fn verify_orphans(
-    conn: &Connection,
-    accumulator: &mut VerifyAccumulator,
-) -> Result<(), StoreError> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct OrphanIssue {
+    pub table: &'static str,
+    pub code: &'static str,
+    pub ingestion_id: Option<String>,
+    pub count: i64,
+}
+
+pub(crate) fn find_orphan_rows(conn: &Connection) -> Result<Vec<OrphanIssue>, StoreError> {
+    let mut issues = Vec::new();
     for (table, code) in [
         ("records", "ORPHAN_RECORDS"),
         ("empty_lines", "ORPHAN_EMPTY_LINES"),
@@ -2114,16 +2120,85 @@ fn verify_orphans(
             .collect::<Result<Vec<_>, _>>()
             .map_err(|error| StoreError::corrupt(format!("cannot read orphan {table}: {error}")))?;
         for (ingestion_id, count) in rows {
-            let label = ingestion_id.as_deref().unwrap_or("<NULL>");
-            accumulator.add(
-                VerifyStatus::MetadataInconsistent,
+            issues.push(OrphanIssue {
+                table,
                 code,
-                format!("{count} {table} row(s) reference missing ingestion '{label}'"),
-                label,
-            );
+                ingestion_id,
+                count,
+            });
         }
     }
+    Ok(issues)
+}
+
+fn verify_orphans(
+    conn: &Connection,
+    accumulator: &mut VerifyAccumulator,
+) -> Result<(), StoreError> {
+    for issue in find_orphan_rows(conn)? {
+        let label = issue.ingestion_id.as_deref().unwrap_or("<NULL>");
+        accumulator.add(
+            VerifyStatus::MetadataInconsistent,
+            issue.code,
+            format!(
+                "{} {} row(s) reference missing ingestion '{label}'",
+                issue.count, issue.table
+            ),
+            label,
+        );
+    }
     Ok(())
+}
+
+pub(crate) fn ingestion_metadata_issues(
+    ingestion_id: &str,
+    dataset_path: &str,
+    config_fingerprint_value: &str,
+    max_file_bytes: i64,
+    max_record_bytes: i64,
+    max_records: i64,
+) -> Vec<(&'static str, String)> {
+    let mut issues = Vec::new();
+    let canonical_path_ok = canonical_dataset_path(dataset_path)
+        .map(|path| path == dataset_path)
+        .unwrap_or(false);
+    if !canonical_path_ok {
+        issues.push((
+            "INGESTION_DATASET_PATH_INVALID",
+            format!("dataset_path '{dataset_path}' is not a canonical safe logical path"),
+        ));
+    }
+    match (
+        u64::try_from(max_file_bytes),
+        u64::try_from(max_record_bytes),
+        u64::try_from(max_records),
+    ) {
+        (Ok(max_file_bytes), Ok(max_record_bytes), Ok(max_records)) => {
+            let stored_limits = JsonlLimits {
+                max_file_bytes,
+                max_record_bytes,
+                max_records,
+                read_buffer_bytes: 0,
+            };
+            if config_fingerprint(&stored_limits) != config_fingerprint_value {
+                issues.push((
+                    "INGESTION_CONFIG_FINGERPRINT_MISMATCH",
+                    "ingestion limits do not match config_fingerprint".to_owned(),
+                ));
+            }
+        }
+        _ => issues.push((
+            "INGESTION_CONFIG_FINGERPRINT_MISMATCH",
+            "ingestion contains negative limit values".to_owned(),
+        )),
+    }
+    if crate::hashing::ingestion_id(dataset_path, config_fingerprint_value) != ingestion_id {
+        issues.push((
+            "INGESTION_ID_MISMATCH",
+            "ingestion_id does not match dataset_path and config_fingerprint".to_owned(),
+        ));
+    }
+    issues
 }
 
 fn verify_ingestion(
@@ -2135,55 +2210,18 @@ fn verify_ingestion(
     let _ = meta;
     let ingestion_id = &ingestion.ingestion_id;
     let state = parse_ingestion_state(&ingestion.status)?;
-    let canonical_path_ok = canonical_dataset_path(&ingestion.dataset_path)
-        .map(|path| path == ingestion.dataset_path)
-        .unwrap_or(false);
-    if !canonical_path_ok {
-        accumulator.add(
-            VerifyStatus::MetadataInconsistent,
-            "INGESTION_DATASET_PATH_INVALID",
-            format!(
-                "dataset_path '{}' is not a canonical safe logical path",
-                ingestion.dataset_path
-            ),
-            ingestion_id,
-        );
-    }
-    match (
-        u64::try_from(ingestion.max_file_bytes),
-        u64::try_from(ingestion.max_record_bytes),
-        u64::try_from(ingestion.max_records),
+    for (code, message) in ingestion_metadata_issues(
+        &ingestion.ingestion_id,
+        &ingestion.dataset_path,
+        &ingestion.config_fingerprint,
+        ingestion.max_file_bytes,
+        ingestion.max_record_bytes,
+        ingestion.max_records,
     ) {
-        (Ok(max_file_bytes), Ok(max_record_bytes), Ok(max_records)) => {
-            let stored_limits = JsonlLimits {
-                max_file_bytes,
-                max_record_bytes,
-                max_records,
-                read_buffer_bytes: 0,
-            };
-            if config_fingerprint(&stored_limits) != ingestion.config_fingerprint {
-                accumulator.add(
-                    VerifyStatus::MetadataInconsistent,
-                    "INGESTION_CONFIG_FINGERPRINT_MISMATCH",
-                    "ingestion limits do not match config_fingerprint",
-                    ingestion_id,
-                );
-            }
-        }
-        _ => accumulator.add(
-            VerifyStatus::MetadataInconsistent,
-            "INGESTION_CONFIG_FINGERPRINT_MISMATCH",
-            "ingestion contains negative limit values",
-            ingestion_id,
-        ),
-    }
-    if crate::hashing::ingestion_id(&ingestion.dataset_path, &ingestion.config_fingerprint)
-        != ingestion.ingestion_id
-    {
         accumulator.add(
             VerifyStatus::MetadataInconsistent,
-            "INGESTION_ID_MISMATCH",
-            "ingestion_id does not match dataset_path and config_fingerprint",
+            code,
+            message,
             ingestion_id,
         );
     }

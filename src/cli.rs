@@ -1,0 +1,961 @@
+use crate::hashing::STORE_SCHEMA_VERSION;
+use crate::ingest::{IngestIssue, IngestReport, IngestStatus, ingest_reader};
+use crate::jsonl::{
+    DEFAULT_MAX_FILE_BYTES, DEFAULT_MAX_RECORD_BYTES, DEFAULT_MAX_RECORDS, JsonlLimits, Terminator,
+};
+use crate::safe_path::DatasetRoot;
+use crate::store::{
+    CheckpointView, Store, StoreError, StoreIngestOutcome, StoreInspection, VerifyReport,
+};
+use crate::validation::{EXIT_IO, EXIT_OK, MAX_DOCUMENT_BYTES, validate_file};
+use clap::{Parser, Subcommand, ValueEnum};
+use serde::Serialize;
+use std::ffi::OsString;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Parser)]
+#[command(name = "aegis", version, about = "AEGISRANGE local validation CLI")]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum OutputFormat {
+    Text,
+    Json,
+}
+
+#[derive(Debug, Subcommand)]
+enum Command {
+    /// Validate an event or experiment JSON document
+    Validate {
+        /// Path to the JSON document
+        #[arg(value_name = "FILE")]
+        path: PathBuf,
+
+        /// Maximum accepted file size in bytes
+        #[arg(long, value_name = "BYTES", default_value_t = MAX_DOCUMENT_BYTES)]
+        max_bytes: u64,
+    },
+
+    /// Ingest a JSONL dataset under an explicit dataset root
+    Ingest {
+        /// Explicit trusted directory containing datasets
+        #[arg(long, value_name = "DIR")]
+        root: PathBuf,
+
+        /// Optional initialized SQLite evidence store
+        #[arg(long, value_name = "STORE")]
+        store: Option<PathBuf>,
+
+        /// Relative path to the JSONL dataset inside --root
+        #[arg(value_name = "REL_PATH")]
+        path: String,
+
+        /// Maximum bytes in the whole file, including framing
+        #[arg(long, value_name = "BYTES", default_value_t = DEFAULT_MAX_FILE_BYTES)]
+        max_file_bytes: u64,
+
+        /// Maximum bytes in one record payload, excluding its terminator
+        #[arg(long, value_name = "BYTES", default_value_t = DEFAULT_MAX_RECORD_BYTES)]
+        max_record_bytes: u64,
+
+        /// Maximum non-empty records processed
+        #[arg(long, value_name = "N", default_value_t = DEFAULT_MAX_RECORDS)]
+        max_records: u64,
+
+        /// Output format
+        #[arg(long, value_enum, default_value_t = OutputFormat::Text)]
+        format: OutputFormat,
+    },
+
+    /// Manage a persistent SQLite evidence store
+    Store {
+        #[command(subcommand)]
+        command: StoreCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum StoreCommand {
+    /// Initialize a new evidence store, or accept an existing compatible store
+    Init {
+        /// Path to the SQLite store file
+        #[arg(value_name = "STORE")]
+        store: PathBuf,
+    },
+
+    /// Verify stored evidence, metadata and checkpoints
+    Verify {
+        /// Path to the SQLite store file
+        #[arg(value_name = "STORE")]
+        store: PathBuf,
+
+        /// Output format
+        #[arg(long, value_enum, default_value_t = OutputFormat::Text)]
+        format: OutputFormat,
+    },
+
+    /// Inspect stored ingestion metadata without dumping payloads
+    Inspect {
+        /// Path to the SQLite store file
+        #[arg(value_name = "STORE")]
+        store: PathBuf,
+
+        /// Output format
+        #[arg(long, value_enum, default_value_t = OutputFormat::Text)]
+        format: OutputFormat,
+    },
+}
+
+/// Runs the CLI and returns the process exit code.
+pub fn run_from<I, T>(args: I) -> u8
+where
+    I: IntoIterator<Item = T>,
+    T: Into<OsString> + Clone,
+{
+    let mut stdout = io::stdout().lock();
+    let mut stderr = io::stderr().lock();
+    run_from_with_io(args, &mut stdout, &mut stderr)
+}
+
+fn run_from_with_io<I, T, O, E>(args: I, stdout: &mut O, stderr: &mut E) -> u8
+where
+    I: IntoIterator<Item = T>,
+    T: Into<OsString> + Clone,
+    O: Write,
+    E: Write,
+{
+    let cli = match Cli::try_parse_from(args) {
+        Ok(cli) => cli,
+        Err(error) => {
+            let exit_code = error.exit_code();
+            let rendered_exit = u8::try_from(exit_code).unwrap_or(1);
+            return match error.print() {
+                Ok(()) => rendered_exit,
+                Err(write_error) if write_error.kind() == io::ErrorKind::BrokenPipe => {
+                    rendered_exit
+                }
+                Err(_) if rendered_exit == EXIT_OK => EXIT_IO,
+                Err(_) => rendered_exit,
+            };
+        }
+    };
+
+    match cli.command {
+        Command::Validate { path, max_bytes } => match validate_file(&path, max_bytes) {
+            Ok(document) => match write_success(stdout, &document) {
+                Ok(()) => EXIT_OK,
+                Err(error) if error.kind() == io::ErrorKind::BrokenPipe => EXIT_OK,
+                Err(error) => {
+                    let _ = write_stdout_failure(stderr, &error);
+                    EXIT_IO
+                }
+            },
+            Err(error) => {
+                let exit_code = error.exit_code();
+                let _ = write_validation_error(stderr, error.code(), &error.to_string());
+                exit_code
+            }
+        },
+        Command::Ingest {
+            root,
+            path,
+            store,
+            max_file_bytes,
+            max_record_bytes,
+            max_records,
+            format,
+        } => run_ingest_command(
+            stdout,
+            stderr,
+            &root,
+            &path,
+            store.as_deref(),
+            JsonlLimits {
+                max_file_bytes,
+                max_record_bytes,
+                max_records,
+                ..JsonlLimits::default()
+            },
+            format,
+        ),
+        Command::Store { command } => run_store_command(stdout, stderr, command),
+    }
+}
+
+fn run_ingest_command(
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+    root: &Path,
+    relative: &str,
+    store_path: Option<&Path>,
+    limits: JsonlLimits,
+    format: OutputFormat,
+) -> u8 {
+    let dataset_root = match DatasetRoot::open(root) {
+        Ok(dataset_root) => dataset_root,
+        Err(error) => {
+            let code = error.exit_code();
+            let _ = write_validation_error(stderr, error.code().as_str(), &error.to_string());
+            return code;
+        }
+    };
+    let mut file = match dataset_root.open_file(relative) {
+        Ok(file) => file,
+        Err(error) => {
+            let code = error.exit_code();
+            let _ = write_validation_error(stderr, error.code().as_str(), &error.to_string());
+            return code;
+        }
+    };
+
+    if let Some(store_path) = store_path {
+        if same_physical_file(&file, store_path) {
+            let error = StoreError::DatasetConflict {
+                message: "store path resolves to the dataset file being ingested".to_owned(),
+            };
+            let code = error.exit_code();
+            let _ = write_validation_error(stderr, error.code(), &error.to_string());
+            return code;
+        }
+        let store = match Store::open(store_path) {
+            Ok(store) => store,
+            Err(error) => {
+                let code = error.exit_code();
+                let _ = write_validation_error(stderr, error.code(), &error.to_string());
+                return code;
+            }
+        };
+        let initial_size = match file.metadata() {
+            Ok(metadata) => metadata.len(),
+            Err(error) => {
+                let _ = write_validation_error(
+                    stderr,
+                    "STORE_IO_ERROR",
+                    &format!("cannot inspect dataset metadata: {error}"),
+                );
+                return EXIT_IO;
+            }
+        };
+        let outcome = match store.ingest_file(&mut file, initial_size, relative, limits) {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                let code = error.exit_code();
+                let _ = write_validation_error(stderr, error.code(), &error.to_string());
+                return code;
+            }
+        };
+        let exit_code = outcome.exit_code();
+        let rendered = match render_store_ingest(format, &outcome) {
+            Ok(rendered) => rendered,
+            Err(error) => {
+                let _ = write_stdout_failure(stderr, &error);
+                return EXIT_IO;
+            }
+        };
+        return write_rendered_output(stdout, stderr, exit_code, &rendered);
+    }
+
+    let report = match ingest_reader(file, limits) {
+        Ok(report) => report,
+        Err(error) => {
+            let code = error.exit_code();
+            let _ = write_validation_error(stderr, error.code(), &error.to_string());
+            return code;
+        }
+    };
+
+    let exit_code = report.exit_code();
+    match write_ingest_report(stdout, format, &report) {
+        Ok(()) => exit_code,
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => {
+            if exit_code == EXIT_OK {
+                EXIT_OK
+            } else {
+                exit_code
+            }
+        }
+        Err(error) => {
+            let _ = write_stdout_failure(stderr, &error);
+            EXIT_IO
+        }
+    }
+}
+
+#[cfg(unix)]
+fn same_physical_file(file: &std::fs::File, path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+
+    match (file.metadata(), std::fs::metadata(path)) {
+        (Ok(left), Ok(right)) => left.dev() == right.dev() && left.ino() == right.ino(),
+        _ => false,
+    }
+}
+
+#[cfg(not(unix))]
+fn same_physical_file(_file: &std::fs::File, _path: &Path) -> bool {
+    false
+}
+
+fn run_store_command(
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+    command: StoreCommand,
+) -> u8 {
+    match command {
+        StoreCommand::Init { store } => match Store::init(&store) {
+            Ok(_) => {
+                let rendered = format!("OK store {STORE_SCHEMA_VERSION}\n");
+                write_rendered_output(stdout, stderr, EXIT_OK, &rendered)
+            }
+            Err(error) => {
+                let _ = write_validation_error(stderr, error.code(), &error.to_string());
+                error.exit_code()
+            }
+        },
+        StoreCommand::Verify { store, format } => {
+            let report = match Store::open(&store).and_then(|opened| opened.verify()) {
+                Ok(report) => report,
+                Err(error) => VerifyReport::from_store_error(&error),
+            };
+            let exit_code = report.exit_code();
+            let rendered = match render_verify_report(format, &report) {
+                Ok(rendered) => rendered,
+                Err(error) => {
+                    let _ = write_stdout_failure(stderr, &error);
+                    return EXIT_IO;
+                }
+            };
+            write_rendered_output(stdout, stderr, exit_code, &rendered)
+        }
+        StoreCommand::Inspect { store, format } => {
+            let inspection = match Store::open(&store).and_then(|opened| opened.inspect()) {
+                Ok(inspection) => inspection,
+                Err(error) => {
+                    let _ = write_validation_error(stderr, error.code(), &error.to_string());
+                    return error.exit_code();
+                }
+            };
+            let rendered = match render_inspection(format, &inspection) {
+                Ok(rendered) => rendered,
+                Err(error) => {
+                    let _ = write_stdout_failure(stderr, &error);
+                    return EXIT_IO;
+                }
+            };
+            write_rendered_output(stdout, stderr, EXIT_OK, &rendered)
+        }
+    }
+}
+
+fn write_rendered_output(
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+    exit_code: u8,
+    rendered: &str,
+) -> u8 {
+    match stdout
+        .write_all(rendered.as_bytes())
+        .and_then(|()| stdout.flush())
+    {
+        Ok(()) => exit_code,
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => exit_code,
+        Err(error) => {
+            let _ = write_stdout_failure(stderr, &error);
+            EXIT_IO
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct StoredIngestJson<'a> {
+    ingestion_id: &'a str,
+    resumed: bool,
+    status: IngestStatus,
+    records_found: u64,
+    records_valid: u64,
+    records_invalid: u64,
+    empty_lines: u64,
+    bytes_processed: u64,
+    issues: &'a [IngestIssue],
+    checkpoint: &'a CheckpointView,
+}
+
+fn render_store_ingest(format: OutputFormat, outcome: &StoreIngestOutcome) -> io::Result<String> {
+    use std::fmt::Write as _;
+
+    match format {
+        OutputFormat::Json => {
+            let document = StoredIngestJson {
+                ingestion_id: &outcome.ingestion_id,
+                resumed: outcome.resumed,
+                status: outcome.report.status,
+                records_found: outcome.report.records_found,
+                records_valid: outcome.report.records_valid,
+                records_invalid: outcome.report.records_invalid,
+                empty_lines: outcome.report.empty_lines,
+                bytes_processed: outcome.report.bytes_processed,
+                issues: &outcome.report.issues,
+                checkpoint: &outcome.checkpoint,
+            };
+            let mut rendered = serde_json::to_string(&document).map_err(io::Error::other)?;
+            rendered.push('\n');
+            Ok(rendered)
+        }
+        OutputFormat::Text => {
+            let status = match outcome.report.status {
+                IngestStatus::Complete => "complete",
+                IngestStatus::Failed => "failed",
+            };
+            let mut rendered = String::new();
+            writeln!(&mut rendered, "ingestion_id: {}", outcome.ingestion_id)
+                .map_err(io::Error::other)?;
+            writeln!(&mut rendered, "resumed: {}", outcome.resumed).map_err(io::Error::other)?;
+            writeln!(&mut rendered, "status: {status}").map_err(io::Error::other)?;
+            writeln!(
+                &mut rendered,
+                "records_found: {}",
+                outcome.report.records_found
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                &mut rendered,
+                "records_valid: {}",
+                outcome.report.records_valid
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                &mut rendered,
+                "records_invalid: {}",
+                outcome.report.records_invalid
+            )
+            .map_err(io::Error::other)?;
+            writeln!(&mut rendered, "empty_lines: {}", outcome.report.empty_lines)
+                .map_err(io::Error::other)?;
+            writeln!(
+                &mut rendered,
+                "bytes_processed: {}",
+                outcome.report.bytes_processed
+            )
+            .map_err(io::Error::other)?;
+            for issue in &outcome.report.issues {
+                push_issue_text(&mut rendered, issue)?;
+            }
+            writeln!(
+                &mut rendered,
+                "checkpoint_next_offset: {}",
+                outcome.checkpoint.next_offset
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                &mut rendered,
+                "checkpoint_next_line_number: {}",
+                outcome.checkpoint.next_line_number
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                &mut rendered,
+                "checkpoint_record_count: {}",
+                outcome.checkpoint.record_count
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                &mut rendered,
+                "checkpoint_empty_line_count: {}",
+                outcome.checkpoint.empty_line_count
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                &mut rendered,
+                "checkpoint_complete: {}",
+                outcome.checkpoint.complete
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                &mut rendered,
+                "checkpoint_prefix_hash: {}",
+                outcome.checkpoint.prefix_hash
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                &mut rendered,
+                "checkpoint_last_record_hash: {}",
+                outcome
+                    .checkpoint
+                    .last_record_hash
+                    .as_deref()
+                    .unwrap_or("none")
+            )
+            .map_err(io::Error::other)?;
+            Ok(rendered)
+        }
+    }
+}
+
+fn render_inspection(format: OutputFormat, inspection: &StoreInspection) -> io::Result<String> {
+    use std::fmt::Write as _;
+
+    match format {
+        OutputFormat::Json => {
+            let mut rendered = serde_json::to_string(inspection).map_err(io::Error::other)?;
+            rendered.push('\n');
+            Ok(rendered)
+        }
+        OutputFormat::Text => {
+            let mut rendered = String::new();
+            writeln!(
+                &mut rendered,
+                "schema_version: {}",
+                inspection.schema_version
+            )
+            .map_err(io::Error::other)?;
+            writeln!(&mut rendered, "hash_contract: {}", inspection.hash_contract)
+                .map_err(io::Error::other)?;
+            writeln!(
+                &mut rendered,
+                "hash_algorithm: {}",
+                inspection.hash_algorithm
+            )
+            .map_err(io::Error::other)?;
+            writeln!(&mut rendered, "ingestions: {}", inspection.ingestions.len())
+                .map_err(io::Error::other)?;
+            for item in &inspection.ingestions {
+                writeln!(&mut rendered, "ingestion: {}", item.ingestion_id)
+                    .map_err(io::Error::other)?;
+                writeln!(&mut rendered, "dataset_path: {}", item.dataset_path)
+                    .map_err(io::Error::other)?;
+                let state = match item.state {
+                    crate::store::IngestionState::InProgress => "in_progress",
+                    crate::store::IngestionState::Complete => "complete",
+                    crate::store::IngestionState::Failed => "failed",
+                };
+                writeln!(&mut rendered, "state: {state}").map_err(io::Error::other)?;
+                writeln!(&mut rendered, "complete: {}", item.complete).map_err(io::Error::other)?;
+                writeln!(
+                    &mut rendered,
+                    "initial_source_size: {}",
+                    item.initial_source_size
+                )
+                .map_err(io::Error::other)?;
+                writeln!(&mut rendered, "max_file_bytes: {}", item.max_file_bytes)
+                    .map_err(io::Error::other)?;
+                writeln!(&mut rendered, "max_record_bytes: {}", item.max_record_bytes)
+                    .map_err(io::Error::other)?;
+                writeln!(&mut rendered, "max_records: {}", item.max_records)
+                    .map_err(io::Error::other)?;
+                writeln!(
+                    &mut rendered,
+                    "failure_code: {}",
+                    item.failure_code.as_deref().unwrap_or("none")
+                )
+                .map_err(io::Error::other)?;
+                writeln!(
+                    &mut rendered,
+                    "failure_message: {}",
+                    item.failure_message.as_deref().unwrap_or("none")
+                )
+                .map_err(io::Error::other)?;
+                writeln!(&mut rendered, "records_valid: {}", item.records_valid)
+                    .map_err(io::Error::other)?;
+                writeln!(&mut rendered, "records_invalid: {}", item.records_invalid)
+                    .map_err(io::Error::other)?;
+                writeln!(&mut rendered, "empty_lines: {}", item.empty_lines)
+                    .map_err(io::Error::other)?;
+                if let Some(cp) = &item.checkpoint {
+                    writeln!(&mut rendered, "checkpoint_next_offset: {}", cp.next_offset)
+                        .map_err(io::Error::other)?;
+                    writeln!(
+                        &mut rendered,
+                        "checkpoint_next_line_number: {}",
+                        cp.next_line_number
+                    )
+                    .map_err(io::Error::other)?;
+                    writeln!(
+                        &mut rendered,
+                        "checkpoint_record_count: {}",
+                        cp.record_count
+                    )
+                    .map_err(io::Error::other)?;
+                    writeln!(
+                        &mut rendered,
+                        "checkpoint_empty_line_count: {}",
+                        cp.empty_line_count
+                    )
+                    .map_err(io::Error::other)?;
+                    writeln!(&mut rendered, "checkpoint_prefix_hash: {}", cp.prefix_hash)
+                        .map_err(io::Error::other)?;
+                    writeln!(
+                        &mut rendered,
+                        "checkpoint_last_record_hash: {}",
+                        cp.last_record_hash.as_deref().unwrap_or("none")
+                    )
+                    .map_err(io::Error::other)?;
+                } else {
+                    writeln!(&mut rendered, "checkpoint: none").map_err(io::Error::other)?;
+                }
+            }
+            Ok(rendered)
+        }
+    }
+}
+
+fn render_verify_report(format: OutputFormat, report: &VerifyReport) -> io::Result<String> {
+    use std::fmt::Write as _;
+
+    match format {
+        OutputFormat::Json => {
+            let mut rendered = serde_json::to_string(report).map_err(io::Error::other)?;
+            rendered.push('\n');
+            Ok(rendered)
+        }
+        OutputFormat::Text => {
+            let status = match report.status {
+                crate::store::VerifyStatus::Intact => "intact",
+                crate::store::VerifyStatus::Corrupt => "corrupt",
+                crate::store::VerifyStatus::MetadataInconsistent => "metadata_inconsistent",
+                crate::store::VerifyStatus::CheckpointInvalid => "checkpoint_invalid",
+                crate::store::VerifyStatus::IncompatibleVersion => "incompatible_version",
+                crate::store::VerifyStatus::StorageAccessError => "storage_access_error",
+            };
+            let mut rendered = String::new();
+            writeln!(&mut rendered, "status: {status}").map_err(io::Error::other)?;
+            writeln!(
+                &mut rendered,
+                "schema_version: {}",
+                report.schema_version.as_deref().unwrap_or("none")
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                &mut rendered,
+                "hash_contract: {}",
+                report.hash_contract.as_deref().unwrap_or("none")
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                &mut rendered,
+                "ingestions_checked: {}",
+                report.ingestions_checked
+            )
+            .map_err(io::Error::other)?;
+            writeln!(&mut rendered, "records_checked: {}", report.records_checked)
+                .map_err(io::Error::other)?;
+            writeln!(&mut rendered, "issues: {}", report.issues.len()).map_err(io::Error::other)?;
+            for issue in &report.issues {
+                writeln!(
+                    &mut rendered,
+                    "issue: {} ingestion={} message={}",
+                    issue.code,
+                    issue.ingestion_id.as_deref().unwrap_or("none"),
+                    issue.message
+                )
+                .map_err(io::Error::other)?;
+            }
+            Ok(rendered)
+        }
+    }
+}
+
+fn push_issue_text(rendered: &mut String, issue: &IngestIssue) -> io::Result<()> {
+    use std::fmt::Write as _;
+
+    let terminator = issue.terminator.map_or("NONE", Terminator::as_str);
+    let next_offset = issue
+        .next_offset
+        .map_or_else(|| "none".to_owned(), |value| value.to_string());
+    writeln!(
+        rendered,
+        "issue: {} record={} line={} payload_start={} payload_len={} terminator={} terminator_len={} next_offset={} message={}",
+        issue.code.as_str(),
+        issue.record_index,
+        issue.line_number,
+        issue.payload_start,
+        issue.payload_len,
+        terminator,
+        issue.terminator_len,
+        next_offset,
+        issue.message
+    )
+    .map_err(io::Error::other)
+}
+
+fn write_ingest_report(
+    stdout: &mut impl Write,
+    format: OutputFormat,
+    report: &IngestReport,
+) -> io::Result<()> {
+    use std::fmt::Write as _;
+
+    let rendered = match format {
+        OutputFormat::Json => {
+            let line = serde_json::to_string(report).map_err(io::Error::other)?;
+            format!("{line}\n")
+        }
+        OutputFormat::Text => {
+            let status = match report.status {
+                IngestStatus::Complete => "complete",
+                IngestStatus::Failed => "failed",
+            };
+            let mut rendered = String::new();
+            writeln!(&mut rendered, "status: {status}").map_err(io::Error::other)?;
+            writeln!(&mut rendered, "records_found: {}", report.records_found)
+                .map_err(io::Error::other)?;
+            writeln!(&mut rendered, "records_valid: {}", report.records_valid)
+                .map_err(io::Error::other)?;
+            writeln!(&mut rendered, "records_invalid: {}", report.records_invalid)
+                .map_err(io::Error::other)?;
+            writeln!(&mut rendered, "empty_lines: {}", report.empty_lines)
+                .map_err(io::Error::other)?;
+            writeln!(&mut rendered, "bytes_processed: {}", report.bytes_processed)
+                .map_err(io::Error::other)?;
+            for issue in &report.issues {
+                let terminator = issue.terminator.map_or("NONE", Terminator::as_str);
+                let next_offset = issue
+                    .next_offset
+                    .map_or_else(|| "none".to_owned(), |value| value.to_string());
+                writeln!(
+                    &mut rendered,
+                    "issue: {} record={} line={} payload_start={} payload_len={} terminator={} terminator_len={} next_offset={} message={}",
+                    issue.code.as_str(),
+                    issue.record_index,
+                    issue.line_number,
+                    issue.payload_start,
+                    issue.payload_len,
+                    terminator,
+                    issue.terminator_len,
+                    next_offset,
+                    issue.message
+                )
+                .map_err(io::Error::other)?;
+            }
+            rendered
+        }
+    };
+    stdout.write_all(rendered.as_bytes())?;
+    stdout.flush()
+}
+
+fn write_success(
+    stdout: &mut impl Write,
+    document: &crate::validation::ValidDocument,
+) -> io::Result<()> {
+    writeln!(
+        stdout,
+        "OK {} {}",
+        document.kind(),
+        document.schema_version()
+    )?;
+    stdout.flush()
+}
+
+fn write_validation_error(stderr: &mut impl Write, code: &str, message: &str) -> io::Result<()> {
+    writeln!(stderr, "error[{code}]: {message}")?;
+    stderr.flush()
+}
+
+fn write_stdout_failure(stderr: &mut impl Write, error: &io::Error) -> io::Result<()> {
+    write_validation_error(
+        stderr,
+        crate::validation::ErrorKind::Io.code(),
+        &format!("failed to write stdout: {error}"),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct FailingWriter {
+        kind: io::ErrorKind,
+    }
+
+    impl FailingWriter {
+        fn new(kind: io::ErrorKind) -> Self {
+            Self { kind }
+        }
+    }
+
+    impl Write for FailingWriter {
+        fn write(&mut self, _buffer: &[u8]) -> io::Result<usize> {
+            Err(io::Error::new(self.kind, "simulated write failure"))
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Err(io::Error::new(self.kind, "simulated flush failure"))
+        }
+    }
+
+    #[test]
+    fn success_writer_broken_pipe_is_not_an_error() {
+        let mut stdout = FailingWriter::new(io::ErrorKind::BrokenPipe);
+        let mut stderr = Vec::new();
+        let code = run_from_with_io(
+            ["aegis", "validate", "fixtures/valid/event-minimal.json"],
+            &mut stdout,
+            &mut stderr,
+        );
+        assert_eq!(code, EXIT_OK);
+        assert!(stderr.is_empty());
+    }
+
+    #[test]
+    fn success_writer_failure_reports_io_error() {
+        let mut stdout = FailingWriter::new(io::ErrorKind::StorageFull);
+        let mut stderr = Vec::new();
+        let code = run_from_with_io(
+            ["aegis", "validate", "fixtures/valid/event-minimal.json"],
+            &mut stdout,
+            &mut stderr,
+        );
+        assert_eq!(code, EXIT_IO);
+        assert!(String::from_utf8_lossy(&stderr).contains("error[IO_ERROR]"));
+    }
+
+    #[test]
+    fn stderr_failure_preserves_validation_exit_code() {
+        let mut stdout = Vec::new();
+        let mut stderr = FailingWriter::new(io::ErrorKind::StorageFull);
+        let code = run_from_with_io(
+            ["aegis", "validate", "fixtures/invalid/syntax.json"],
+            &mut stdout,
+            &mut stderr,
+        );
+        assert_eq!(code, crate::validation::EXIT_SYNTAX);
+    }
+
+    struct BoundedWriter {
+        bytes: Vec<u8>,
+        limit: usize,
+    }
+
+    impl Write for BoundedWriter {
+        fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+            if self.bytes.len() + buffer.len() > self.limit {
+                return Err(io::Error::new(
+                    io::ErrorKind::StorageFull,
+                    "simulated bounded write failure",
+                ));
+            }
+            self.bytes.extend_from_slice(buffer);
+            Ok(buffer.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn ingest_success_broken_pipe_is_exit_zero() {
+        let mut stdout = FailingWriter::new(io::ErrorKind::BrokenPipe);
+        let mut stderr = Vec::new();
+        let code = run_from_with_io(
+            [
+                "aegis",
+                "ingest",
+                "--root",
+                "fixtures/ingest",
+                "--format",
+                "json",
+                "sample.jsonl",
+            ],
+            &mut stdout,
+            &mut stderr,
+        );
+        assert_eq!(code, EXIT_OK);
+        assert!(stderr.is_empty());
+    }
+
+    #[test]
+    fn ingest_storage_full_reports_io_error_and_no_success_output() {
+        let mut stdout = FailingWriter::new(io::ErrorKind::StorageFull);
+        let mut stderr = Vec::new();
+        let code = run_from_with_io(
+            [
+                "aegis",
+                "ingest",
+                "--root",
+                "fixtures/ingest",
+                "sample.jsonl",
+            ],
+            &mut stdout,
+            &mut stderr,
+        );
+        assert_eq!(code, EXIT_IO);
+        assert!(String::from_utf8_lossy(&stderr).contains("error[IO_ERROR]"));
+        assert!(!String::from_utf8_lossy(&stderr).contains("status: complete"));
+    }
+
+    #[test]
+    fn ingest_failure_exit_is_preserved_when_stdout_is_broken() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let duplicate = dir.path().join("duplicate.jsonl");
+        std::fs::write(&duplicate, b"{\"a\":1,\"a\":2}\n").expect("dataset");
+        let root = dir.path().to_str().expect("utf8 root");
+        let mut stdout = FailingWriter::new(io::ErrorKind::BrokenPipe);
+        let mut stderr = Vec::new();
+        let code = run_from_with_io(
+            [
+                "aegis",
+                "ingest",
+                "--root",
+                root,
+                "--format",
+                "json",
+                "duplicate.jsonl",
+            ],
+            &mut stdout,
+            &mut stderr,
+        );
+        assert_eq!(code, crate::validation::EXIT_DUPLICATE_KEY);
+        assert!(stderr.is_empty());
+    }
+
+    #[test]
+    fn ingest_stderr_failure_preserves_path_error_exit() {
+        let mut stdout = Vec::new();
+        let mut stderr = FailingWriter::new(io::ErrorKind::BrokenPipe);
+        let code = run_from_with_io(
+            [
+                "aegis",
+                "ingest",
+                "--root",
+                "fixtures/ingest",
+                "missing.jsonl",
+            ],
+            &mut stdout,
+            &mut stderr,
+        );
+        assert_eq!(code, EXIT_IO);
+        assert!(stdout.is_empty());
+    }
+
+    #[test]
+    fn ingest_report_is_rendered_before_a_single_write_attempt() {
+        let mut stdout = BoundedWriter {
+            bytes: Vec::new(),
+            limit: 30,
+        };
+        let mut stderr = Vec::new();
+        let code = run_from_with_io(
+            [
+                "aegis",
+                "ingest",
+                "--root",
+                "fixtures/ingest",
+                "sample.jsonl",
+            ],
+            &mut stdout,
+            &mut stderr,
+        );
+        assert_eq!(code, EXIT_IO);
+        assert!(
+            stdout.bytes.is_empty(),
+            "a failed report write must not leave a partial success line: {:?}",
+            String::from_utf8_lossy(&stdout.bytes)
+        );
+        assert!(String::from_utf8_lossy(&stderr).contains("error[IO_ERROR]"));
+    }
+}

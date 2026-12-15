@@ -1,0 +1,11 @@
+{
+  "schema_version": "aegis.experiment/v0.1",
+  "id": "EXP-000",
+  "version": "0.1.0",
+  "title": "Baseline de validacion",
+  "seed": 1,
+  "dataset": {
+    "path": "input.jsonl",
+    "format": "jsonl"
+  }
+}

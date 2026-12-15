@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aegisrange.local/schemas/event-v0.1.schema.json",
+  "title": "AEGISRANGE event envelope v0.1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "event_id",
+    "record_id",
+    "parent_record_id",
+    "source",
+    "event_type",
+    "original"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "aegis.event/v0.1"
+    },
+    "event_id": {
+      "type": "string",
+      "pattern": "^evt_[0-9a-f]{32}$"
+    },
+    "record_id": {
+      "type": "string",
+      "pattern": "^rec_[0-9a-f]{32}$"
+    },
+    "parent_record_id": {
+      "oneOf": [
+        { "type": "null" },
+        { "type": "string", "pattern": "^rec_[0-9a-f]{32}$" }
+      ]
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "name", "sequence", "sequence_origin"],
+      "properties": {
+        "kind": {
+          "enum": ["fixture", "jsonl", "log", "auditd", "export"]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9._:-]+$"
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "sequence_origin": {
+          "enum": ["source", "reader"]
+        }
+      }
+    },
+    "event_type": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9_.-]*$"
+    },
+    "original": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["media_type", "text"],
+      "properties": {
+        "media_type": {
+          "enum": ["application/json", "text/plain"]
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "interpreted": {
+      "type": "object"
+    }
+  }
+}

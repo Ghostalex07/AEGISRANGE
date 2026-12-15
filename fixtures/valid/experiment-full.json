@@ -1,0 +1,12 @@
+{
+  "schema_version": "aegis.experiment/v0.1",
+  "id": "EXP-001",
+  "version": "0.2.0",
+  "title": "Validacion con descripcion opcional",
+  "description": "Documento de laboratorio para comprobar campos opcionales.",
+  "seed": 12345,
+  "dataset": {
+    "path": "experiments/EXP-001/input.jsonl",
+    "format": "jsonl"
+  }
+}

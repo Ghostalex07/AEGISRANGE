@@ -1,0 +1,13 @@
+{
+  "schema_version": "aegis.event/v0.1",
+  "event_id": "evt_0123456789abcdef0123456789abcdef",
+  "record_id": "rec_11111111111111111111111111111111",
+  "parent_record_id": null,
+  "source": {
+    "kind": "fixture",
+    "name": "auth-lab",
+    "sequence": 42,
+    "sequence_origin": "source"
+  },
+  "event_type": "process_start"
+}

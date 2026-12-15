@@ -1,6 +1,6 @@
 # Phase 5 — Implementation Plan (Phases 5.1–5.7)
 
-**Status:** Phase 5.0.1 architecture decisions approved and closed (2026-12-15). Phase 5.1 is authorized next; transformation execution and later phases remain unimplemented and gated. Each phase has explicit scope, non-goals, acceptance criteria, tests, security requirements, expected files, dependencies and exit criteria.
+**Status:** Phase 5.0.1 architecture decisions approved and closed (2026-12-15). **Phase 5.1 completed** (experiment definition contract/validation; see [phase5-1-report.md](phase5-1-report.md)); Phase 5.2 is next and transformation execution/later phases remain unimplemented and gated. Each phase has explicit scope, non-goals, acceptance criteria, tests, security requirements, expected files, dependencies and exit criteria.
 
 ## Global constraints (all phases)
 
@@ -12,6 +12,8 @@
 - Update `README.md`/`README.es.md`/`AGENTS.md` accurately only as implementation becomes real; never claim unimplemented features.
 
 ## Phase 5.1 — Experiment contract, validation and canonical identifiers
+
+**Status: completed** (see [phase5-1-report.md](phase5-1-report.md); 28 new tests, 271 total; exit 27; golden vectors independently derived/pinned).
 
 **Scope:** Implement `aegis.experiment/v0.2` typed contract/static validation with an exact-number scoped strict JSON parser (no shared `serde_json::Value` numeric loss, no Cargo feature change), bounded regular-file definition reader, unique-key/depth/BOM checks, canonical JSON v1 encoder for definitions (shared future encoder), definition hash/experiment ID domains, `experiment validate` CLI, additive exit code 27 and deterministic issue codes/report.
 

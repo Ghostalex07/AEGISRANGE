@@ -190,7 +190,7 @@ fn validate_body_schema(body: &ManifestBody) -> Result<(), Phase4Error> {
     Ok(())
 }
 
-fn push_json_string(output: &mut String, value: &str) {
+pub(crate) fn push_json_string(output: &mut String, value: &str) {
     output.push('"');
     for character in value.chars() {
         match character {

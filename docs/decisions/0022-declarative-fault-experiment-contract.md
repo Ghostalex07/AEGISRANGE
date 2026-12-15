@@ -1,6 +1,6 @@
 # ADR-0022 — Declarative Fault Experiments as External Derived Artifacts (Phase 5.0)
 
-- **Status:** **Accepted for Phase 5 design (Phase 5.0.1, 2026-12-15).** Contract decisions closed: Option A, `aegis.experiment/v0.2`, exact numeric canonicalization, timestamp/framing/per-record provenance requirements. Implementation proceeds incrementally (Phase 5.1 contract validation first; engine/execution later).
+- **Status:** **Accepted for Phase 5 design (Phase 5.0.1, 2026-12-15).** Contract decisions closed: Option A, `aegis.experiment/v0.2`, exact numeric canonicalization, timestamp/framing/per-record provenance requirements. **Phase 5.1 implemented the definition contract, strict validation, canonicalization, definition hash/experiment ID and `aegis experiment validate` only** (see [phase5-1-report.md](../phase5/phase5-1-report.md)); transformation engine/execution/manifests remain unimplemented.
 - **Date:** 2026-12-15
 - **Baseline:** Phase 4.1 (`main` at `12156ad47f7e37eac860fb3b5e440668d153a4cb`, 243 tests, CI run `49573861112` success)
 - **Related:** ADR-0003 (JSON format), ADR-0006 (fault-injection intent), ADR-0014 (`ValidDocument` boundary), ADR-0017/0018/0019/0020 (store/integrity/source identity/migration), ADR-0021 (reconstruction/replay)
@@ -67,4 +67,4 @@ Adopt a **declarative, content-addressed experiment definition (`aegis.experimen
 
 ## Evidence
 
-Design documents: `docs/phase5/{report,research,problem-definition,fault-taxonomy,experiment-contract,transformation-model,execution-architecture,provenance-and-integrity,comparison-model,security-review,test-matrix,implementation-plan}.md`; complementary ADR-0023. Repository baseline verified 2026-12-15: clean `main` at `12156ad47f7e37eac860fb3b5e440668d153a4cb`, CI run `49573861112` success, 243 local tests passing. No source/tests/schema/dependencies changed by Phase 5.0.
+Design documents: `docs/phase5/{report,research,problem-definition,fault-taxonomy,experiment-contract,transformation-model,execution-architecture,provenance-and-integrity,comparison-model,security-review,test-matrix,implementation-plan}.md`; complementary ADR-0023. Repository baseline verified 2026-12-15: clean `main` at `12156ad47f7e37eac860fb3b5e440668d153a4cb`, CI run `49573861112` success, 243 local tests passing. Phase 5.0.1 design closure commit `498d2caa0d2a16271b7a54e67527f0362329dd94` CI run `49593414228` success. Phase 5.1 implementation evidence: `src/experiment_contract.rs`, `src/hashing.rs` additive domains, `src/cli.rs` `experiment validate`, `tests/experiment_contract.rs` (15), `tests/cli_experiment.rs` (9), 4 module unit tests, [phase5-1-report.md](../phase5/phase5-1-report.md); 271 tests total; no SQLite schema/dependency/unsafe changes.

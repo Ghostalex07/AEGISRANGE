@@ -1,3 +1,7 @@
+use crate::experiment_contract::{
+    CANONICAL_JSON_CONTRACT, ExperimentDefinition, ExperimentDefinitionError,
+    validate_experiment_file,
+};
 use crate::hashing::STORE_SCHEMA_VERSION;
 use crate::ingest::{IngestIssue, IngestReport, IngestStatus, ingest_reader};
 use crate::jsonl::{
@@ -75,10 +79,30 @@ enum Command {
         format: OutputFormat,
     },
 
+    /// Manage experimental evidence transformations (design/validation phase)
+    Experiment {
+        #[command(subcommand)]
+        command: ExperimentCommand,
+    },
+
     /// Manage a persistent SQLite evidence store
     Store {
         #[command(subcommand)]
         command: StoreCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum ExperimentCommand {
+    /// Validate an experiment definition without executing it
+    Validate {
+        /// Path to the experiment definition JSON file
+        #[arg(value_name = "EXPERIMENT")]
+        path: PathBuf,
+
+        /// Output format
+        #[arg(long, value_enum, default_value_t = OutputFormat::Text)]
+        format: OutputFormat,
     },
 }
 
@@ -246,7 +270,177 @@ where
             },
             format,
         ),
+        Command::Experiment { command } => run_experiment_command(stdout, stderr, command),
         Command::Store { command } => run_store_command(stdout, stderr, command),
+    }
+}
+
+#[derive(Serialize)]
+struct ExperimentValidationIssue {
+    code: String,
+    message: String,
+}
+
+#[derive(Serialize)]
+struct ExperimentValidationReport<'a> {
+    valid: bool,
+    status: &'a str,
+    schema_version: Option<&'a str>,
+    transform_contract: Option<&'a str>,
+    canonical_json_contract: &'a str,
+    experiment_id: Option<&'a str>,
+    definition_hash: Option<&'a str>,
+    transformation_count: Option<usize>,
+    issues: Vec<ExperimentValidationIssue>,
+}
+
+fn experiment_success_report(def: &ExperimentDefinition) -> ExperimentValidationReport<'_> {
+    ExperimentValidationReport {
+        valid: true,
+        status: "valid",
+        schema_version: Some(def.schema_version()),
+        transform_contract: Some(def.transform_contract()),
+        canonical_json_contract: CANONICAL_JSON_CONTRACT,
+        experiment_id: Some(def.experiment_id()),
+        definition_hash: Some(def.definition_hash()),
+        transformation_count: Some(def.transformation_count()),
+        issues: Vec::new(),
+    }
+}
+
+fn experiment_failure_report(
+    error: &ExperimentDefinitionError,
+    status: &'static str,
+) -> ExperimentValidationReport<'static> {
+    ExperimentValidationReport {
+        valid: false,
+        status,
+        schema_version: None,
+        transform_contract: None,
+        canonical_json_contract: CANONICAL_JSON_CONTRACT,
+        experiment_id: None,
+        definition_hash: None,
+        transformation_count: None,
+        issues: vec![ExperimentValidationIssue {
+            code: error.code().to_owned(),
+            message: error.to_string(),
+        }],
+    }
+}
+
+fn render_experiment_validation_report(
+    format: OutputFormat,
+    report: &ExperimentValidationReport<'_>,
+) -> io::Result<String> {
+    use std::fmt::Write as _;
+
+    match format {
+        OutputFormat::Json => {
+            let mut rendered = serde_json::to_string(report).map_err(io::Error::other)?;
+            rendered.push('\n');
+            Ok(rendered)
+        }
+        OutputFormat::Text => {
+            let mut rendered = String::new();
+            writeln!(&mut rendered, "status: {}", report.status).map_err(io::Error::other)?;
+            writeln!(
+                &mut rendered,
+                "schema_version: {}",
+                report.schema_version.unwrap_or("none")
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                &mut rendered,
+                "transform_contract: {}",
+                report.transform_contract.unwrap_or("none")
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                &mut rendered,
+                "canonical_json_contract: {}",
+                report.canonical_json_contract
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                &mut rendered,
+                "experiment_id: {}",
+                report.experiment_id.unwrap_or("none")
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                &mut rendered,
+                "definition_hash: {}",
+                report.definition_hash.unwrap_or("none")
+            )
+            .map_err(io::Error::other)?;
+            match report.transformation_count {
+                Some(count) => {
+                    writeln!(&mut rendered, "transformation_count: {count}")
+                        .map_err(io::Error::other)?;
+                }
+                None => {
+                    writeln!(&mut rendered, "transformation_count: none")
+                        .map_err(io::Error::other)?;
+                }
+            }
+            writeln!(&mut rendered, "issues:").map_err(io::Error::other)?;
+            if report.issues.is_empty() {
+                writeln!(&mut rendered, "  (none)").map_err(io::Error::other)?;
+            } else {
+                for issue in &report.issues {
+                    writeln!(&mut rendered, "  - [{}] {}", issue.code, issue.message)
+                        .map_err(io::Error::other)?;
+                }
+            }
+            Ok(rendered)
+        }
+    }
+}
+
+fn run_experiment_command(
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+    command: ExperimentCommand,
+) -> u8 {
+    match command {
+        ExperimentCommand::Validate { path, format } => {
+            run_experiment_validate_command(stdout, stderr, &path, format)
+        }
+    }
+}
+
+fn run_experiment_validate_command(
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+    path: &Path,
+    format: OutputFormat,
+) -> u8 {
+    let result = validate_experiment_file(path);
+    let exit_code = match &result {
+        Ok(_) => EXIT_OK,
+        Err(error) => error.exit_code(),
+    };
+    let rendered = match &result {
+        Ok(def) => {
+            let report = experiment_success_report(def);
+            render_experiment_validation_report(format, &report)
+        }
+        Err(error) => {
+            let status = if error.exit_code() == EXIT_IO {
+                "error"
+            } else {
+                "invalid"
+            };
+            let report = experiment_failure_report(error, status);
+            render_experiment_validation_report(format, &report)
+        }
+    };
+    match rendered {
+        Ok(text) => write_rendered_output(stdout, stderr, exit_code, &text),
+        Err(error) => {
+            let _ = write_stdout_failure(stderr, &error);
+            EXIT_IO
+        }
     }
 }
 

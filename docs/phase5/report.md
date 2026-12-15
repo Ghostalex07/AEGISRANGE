@@ -1,6 +1,6 @@
 # Phase 5 — Controlled Fault Injection Design Report
 
-**Status:** Phase 5.0 research/design complete; **Phase 5.0.1 architecture decisions closed and approved (2026-12-15)**. Phase 5.1 implementation is next; transformation execution, manifests, publication, verification/comparison and fault injection remain unimplemented. No SQLite schema or production dependency changes exist. ADR-0022 is Accepted for the approved design contract; ADR-0023 architecture direction is accepted while implementation-dependent provenance/verification/comparison contracts remain pending implementation/verification (see ADR status notes).
+**Status:** Phase 5.0 research/design complete; **Phase 5.0.1 architecture decisions closed and approved (2026-12-15)**; **Phase 5.1 implemented the `aegis.experiment/v0.2` experiment-definition contract, strict validation, canonicalization, deterministic hash/ID and `aegis experiment validate`** (see [phase5-1-report.md](phase5-1-report.md)). Phase 5.2 is next; transformation execution, manifests, publication, verification/comparison and fault injection remain unimplemented. No SQLite schema or production dependency changes exist. ADR-0022 is Accepted for the approved design contract; ADR-0023 architecture direction is accepted while implementation-dependent provenance/verification/comparison contracts remain pending implementation/verification (see ADR status notes).
 
 **Date:** 2026-12-15
 
@@ -16,7 +16,7 @@ Phase 5 should add controlled, deterministic semantic fault injection over **imm
 - independent `experiment verify` recomputation (manifest/definition/evidence/hashes/optional output first-difference) and observational `experiment compare` first-divergence attribution;
 - additive exit codes 27–31; no SQLite schema/migration, no new production dependency, no `unsafe`, no detection/Sigma/diagnosis, no network/live-system chaos.
 
-**Decision status (Phase 5.0.1):** the architecture decisions are approved and closed: Option A stateless external artifacts; `aegis.experiment/v0.2` with frozen v0.1; exact numeric canonicalization policy; strict RFC 3339 `shift_timestamp` future contract; per-record provenance and explicit JSONL framing rules. Phase 5.1 is authorized to implement the experiment-definition contract/validator only; phases 5.2–5.7 remain gated/unimplemented.
+**Decision status (Phase 5.0.1):** the architecture decisions are approved and closed: Option A stateless external artifacts; `aegis.experiment/v0.2` with frozen v0.1; exact numeric canonicalization policy; strict RFC 3339 `shift_timestamp` future contract; per-record provenance and explicit JSONL framing rules. **Phase 5.1 completed** experiment-definition validation/canonical identity (271 tests total; no execution); phases 5.2–5.7 remain gated/unimplemented.
 
 ## 2. Current baseline
 
@@ -27,6 +27,7 @@ Verified on 2026-12-15 before writing this package:
 - Local `cargo test --locked`: **243 tests passed** (63 library unit tests and integration suites listed in README); no ignored/failed tests.
 - Existing stack: Rust 1.91.1 edition 2024, synchronous, `#![forbid(unsafe_code)]`, `aegis` CLI, SQLite `aegis.store/v1` with exact schema/DDL allowlist, BLAKE3 versioned contracts, read-only reconstruction/replay/verify-replay, manifest-last publication, explicit legacy migration, Phase 4.1 audit clearance.
 - `aegis.experiment/v0.1` is minimal/frozen; Phase 0 drafts and ADR-0006 were not implemented and conflict in parts with current schema/contracts; this package documents refinements instead of silently reinterpreting them.
+- **Phase 5.1 implementation verified:** strict `aegis.experiment/v0.2` validator/canonicalizer/IDs and `aegis experiment validate`; see [phase5-1-report.md](phase5-1-report.md).
 
 ## 3. Research findings
 
@@ -93,7 +94,7 @@ aegis experiment verify <STORE> <MANIFEST.json> [--output <FILE>] [--format text
 aegis experiment compare <STORE> <MANIFEST.json> [--format text|json]
 ```
 
-No separate `inspect` v1 (`verify --format json` gives verified definition/step summary); no manifest-only/ID-only store lookup because Option A has no catalog; no transformed stdout mode. Outputs controlled/deterministic; existing CLI policies preserved; additive exit codes 27 definition invalid, 28 transformation failed, 29 manifest invalid, 30 verification failed, 31 publication incomplete; existing 0, 2–26 unchanged. Detailed behavior: [execution-architecture.md](execution-architecture.md) §6–7.
+Only `experiment validate` is implemented in Phase 5.1 (see [phase5-1-report.md](phase5-1-report.md)); `run`/`verify`/`compare` are future proposals. No separate `inspect` v1 (`verify --format json` gives verified definition/step summary); no manifest-only/ID-only store lookup because Option A has no catalog; no transformed stdout mode. Outputs controlled/deterministic; existing CLI policies preserved; additive exit codes 27 definition invalid, 28 transformation failed, 29 manifest invalid, 30 verification failed, 31 publication incomplete; existing 0, 2–26 unchanged. Detailed behavior: [execution-architecture.md](execution-architecture.md) §6–7.
 
 ## 14. Architecture alternatives
 
@@ -107,7 +108,7 @@ Also rejected: in-place store mutation/backup; overloading `aegis.experiment/v0.
 
 ## 15. ADR summary
 
-- **ADR-0022 (Accepted for design, Phase 5.0.1):** Declarative `aegis.experiment/v0.2` control definition, deterministic transformation semantics, content IDs/canonical JSON, stateless external derived artifacts (Option A), no SQLite schema/migration, refinement of ADR-0006, exact numeric policy, timestamp/framing/provenance requirements; implementation status tracked per phase (Phase 5.1 contract validation first).
+- **ADR-0022 (Accepted for design, Phase 5.0.1; Phase 5.1 implemented contract validation):** Declarative `aegis.experiment/v0.2` control definition, deterministic transformation semantics, content IDs/canonical JSON, stateless external derived artifacts (Option A), no SQLite schema/migration, refinement of ADR-0006, exact numeric policy, timestamp/framing/provenance requirements; implementation status tracked per phase (Phase 5.1 contract validation complete).
 - **ADR-0023 (Architecture direction accepted; implementation-dependent contracts pending):** Self-contained canonical run manifest, versioned provenance/stream/hash domains, five-layer separation, manifest-last publication exit 31, independent verifier fixed ordering, comparison/first-divergence attribution, additive exits 27–31, no authenticity/detection diagnosis claims. Status remains Proposed pending implementation/verification in Phases 5.4–5.6.
 
 Implementation phases add generated/pinned golden vectors, runtime evidence, tests and closure reports before implementation-dependent decisions are marked Accepted.
@@ -118,7 +119,7 @@ Comprehensive matrix in [test-matrix.md](test-matrix.md): unit/integration/CLI/p
 
 ## 17. Implementation roadmap
 
-Phases **5.1 contract/validation** → **5.2 deterministic engine/canonical writer** → **5.3 complete v1 primitives/limits/timestamps** → **5.4 run/manifests/publication** → **5.5 independent verify** → **5.6 compare/first-divergence** → **5.7 security hardening/benchmarks/docs/closure**. Each has explicit scope, non-goals, files, tests, security requirements, dependencies, acceptance and exit criteria in [implementation-plan.md](implementation-plan.md); no implementation starts without design approval and Phase 6 diagnosis/Sigma remains deferred.
+Phases **5.1 contract/validation (completed)** → **5.2 deterministic engine/canonical writer** → **5.3 complete v1 primitives/limits/timestamps** → **5.4 run/manifests/publication** → **5.5 independent verify** → **5.6 compare/first-divergence** → **5.7 security hardening/benchmarks/docs/closure**. Each has explicit scope, non-goals, files, tests, security requirements, dependencies, acceptance and exit criteria in [implementation-plan.md](implementation-plan.md); Phase 5.2+ remain unimplemented/gated and Phase 6 diagnosis/Sigma remains deferred.
 
 ## 18. Risks and resolved Phase 5.0.1 decisions
 
@@ -135,6 +136,6 @@ Phases **5.1 contract/validation** → **5.2 deterministic engine/canonical writ
 
 ## 19. Recommendation
 
-**GO — approved for incremental implementation starting with Phase 5.1.**
+**GO — approved for incremental implementation; Phase 5.1 completed.**
 
-The Phase 5.0.1 architecture decisions are closed and consistent with existing Phase 3/4 guarantees, no migration, no new production dependency and no unsafe code. Phase 5.1 may implement only the experiment-definition contract/validator; transform execution, fault injection, manifests, publication, verification and comparison remain deferred to later gated phases. ADR-0022 is accepted for the approved design; ADR-0023 remains Proposed for implementation-dependent provenance/verification/comparison contracts until implemented and verified. Do not claim fault injection exists until implementation phases complete.
+The Phase 5.0.1 architecture decisions are closed and consistent with existing Phase 3/4 guarantees, no migration, no new production dependency and no unsafe code. Phase 5.1 implemented the experiment-definition contract/validator, strict canonicalization/hash/ID and `aegis experiment validate` (28 new tests, 271 total; see [phase5-1-report.md](phase5-1-report.md)); transform execution, fault injection, manifests, publication, verification and comparison remain deferred to later gated phases. ADR-0022 is accepted for the approved design; ADR-0023 remains Proposed for implementation-dependent provenance/verification/comparison contracts until implemented and verified. Do not claim fault injection exists until implementation phases complete.

@@ -1,6 +1,6 @@
 # Phase 5 — Test Matrix (Design)
 
-**Status:** Phase 5.0.1 design closed; Phase 5.1 contract/validation tests are the next implementation scope (report to be added in Phase 5.1); transformation execution, publication, verification and comparison tests remain future work. Existing Phase 0–4.1 suite has 243 passing tests before Phase 5.1, all of which must remain green. Each implementation phase adds deterministic tests before production code (TDD).
+**Status:** Phase 5.0.1 design closed; **Phase 5.1 contract/validation tests are implemented** ([phase5-1-report.md](phase5-1-report.md)): 28 new tests (4 module unit, 15 API integration, 9 CLI), 271 total passing locally (243 previous + 28 new). Transformation execution, publication, verification and comparison tests remain future work. Each implementation phase adds deterministic tests before production code (TDD).
 
 ## 1. Test levels and tooling
 
@@ -19,7 +19,7 @@ All tests use temporary data outside the repo; no sleeps, network, locale/TZ ass
 
 | ID | Scenario | Expected | Priority |
 |---|---|---|---|
-| P5-CON-001 | Minimal valid v0.2 definition; full definition with all operation types | Valid; derived `definition_hash`/`experiment_id`; canonical bytes | P0 |
+| P5-CON-001 | Minimal valid v0.2 definition; full definition with all operation types | Valid; derived `definition_hash`/`experiment_id`; canonical bytes | P0 — **implemented Phase 5.1** |
 | P5-CON-002 | Empty transformations / baseline | Valid; expected identity/baseline fields | P0 |
 | P5-CON-003 | Same semantic definition with different whitespace/key insertion order; canonical vs pretty | Same canonical bytes, definition hash, experiment ID; semantic `canonical_format` diagnostic | P0 |
 | P5-CON-004 | Golden canonical definition bytes/IDs generated in P5.1 | Pinned exact bytes/hashes/IDs reviewed | P0 |
@@ -31,8 +31,10 @@ All tests use temporary data outside the repo; no sleeps, network, locale/TZ ass
 | P5-CON-010 | Seed boundaries (0, 2^53−1, over max, negative, float) | Boundaries accepted; prohibited rejected 27 | P0 |
 | P5-CON-011 | Existing v0.1 experiment fixtures/validation | Unchanged; v0.1 remains accepted by existing validator; no silent upgrade/reinterpretation | P0 |
 | P5-CON-012 | Definition contains store/output paths or result/hash fields | Unknown fields rejected; definitions cannot instruct file writes | P0 |
-| P5-CON-013 | Numeric policy: integers `i64::MIN`, `-1`, `-0`, `0`, `i64::MAX`, `u64::MAX`; decimals/exponents `1.0`/`1e0`/`1.00`, `1e3`, `1e20`, `1e-6`, `-0.0`; rejected >u64::MAX/<i64::MIN integer, underflow/overflow non-integer, leading-zero/syntax forms | Exact integer preservation; no integer→f64; canonical pinned bytes; integer vs float distinction; `-0`→`0`, `-0.0` preserved; rejected numbers deterministic 27 `EXPERIMENT_NUMBER_OUT_OF_RANGE`/syntax | P0 |
-| P5-CON-014 | Per-record provenance/framing requirements for future phases | Engine tests in P5.2–P5.6 cover original→step→instance→intermediate→final attribution, payload vs LF/CRLF/NONE/empty-line preservation, duplicate/drop/reorder/modified/untouched matrix; Phase 5.1 validates only structural definitions | P1 |
+| P5-CON-013 | Numeric policy: integers `i64::MIN`, `-1`, `-0`, `0`, `i64::MAX`, `u64::MAX`; decimals/exponents `1.0`/`1e0`/`1.00`, `1e3`, `1e20`, `1e-6`, `-0.0`; rejected >u64::MAX/<i64::MIN integer, underflow/overflow non-integer, leading-zero/syntax forms | Exact integer preservation; no integer→f64; canonical pinned bytes; integer vs float distinction; `-0`→`0`, `-0.0` preserved; rejected numbers deterministic 27 `EXPERIMENT_NUMBER_OUT_OF_RANGE`/syntax | P0 — **implemented Phase 5.1** |
+| P5-CON-014 | Per-record provenance/framing requirements for future phases | Engine tests in P5.2–P5.6 cover original→step→instance→intermediate→final attribution, payload vs LF/CRLF/NONE/empty-line preservation, duplicate/drop/reorder/modified/untouched matrix; Phase 5.1 validates only structural definitions | P1 — future |
+
+Phase 5.1 test files: `src/experiment_contract.rs` unit tests (canonical string escaping/key ordering, numeric vectors, escaped duplicate keys, pointer/numeric serializer limits), `tests/experiment_contract.rs` (15 API/schema/numeric/adversarial/finite-size/file-reader tests), `tests/cli_experiment.rs` (9 CLI text/JSON/exit/output/minimization/non-mutation tests). Golden full/minimal canonical bytes, hashes and IDs are independently derived and pinned (see report).
 
 ## 3. Transformation semantics (`P5-TRN`)
 

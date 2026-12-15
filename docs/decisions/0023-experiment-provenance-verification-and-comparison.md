@@ -53,6 +53,10 @@ ADR-0022 defines declarative external experiments over immutable evidence. To be
 
 The architecture direction (External artifacts/Option A, canonical self-contained manifests, manifest-last publication, independent recomputation fixed order, first-divergence comparison, additive exits) is approved for planning. Because manifest/verification/comparison contracts remain implementation-dependent and unverified, this ADR stays **Proposed** until Phases 5.4–5.6 implement and verify them; any contract adjustment discovered during implementation must be documented rather than hidden. Per-record provenance requirement (deterministic original→applications→intermediate→final attribution) is approved and recorded in `transformation-model.md`/`provenance-and-integrity.md`; detailed trace representation remains pending implementation.
 
+## Phase 5.1 implementation note
+
+Phase 5.1 implements only the definition canonicalization/hash/ID portions from ADR-0022 (new `aegis.experiment.definition-hash.v1\0` / `aegis.experiment.id.v1\0` domains and `aegis experiment validate`); run-manifest/stream domains, provenance trace execution, manifest-last publication, independent verification and comparison remain unimplemented. Therefore this ADR's status remains **Proposed** until Phases 5.4–5.6 implement and verify those contracts. See [phase5-1-report.md](../phase5/phase5-1-report.md).
+
 ## Evidence
 
-Design documents listed above; repository baseline verified 2026-12-15 clean `main` at `12156ad47f7e37eac860fb3b5e440668d153a4cb`, CI run `49573861112` success, 243 tests passing. No source/tests/schema/dependencies changed in Phase 5.0.
+Design documents listed above; repository baseline verified 2026-12-15 clean `main` at `12156ad47f7e37eac860fb3b5e440668d153a4cb`, CI run `49573861112` success, 243 tests passing. Phase 5.1 implementation raised the local suite to 271 tests with no SQLite schema/dependency/unsafe changes; see [phase5-1-report.md](../phase5/phase5-1-report.md).

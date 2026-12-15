@@ -1,6 +1,6 @@
 # Phase 5 — Provenance, Integrity and Independent Verification
 
-**Status:** Phase 5.0.1 design decisions closed; definition hashing/ID contract is the Phase 5.1 implementation scope, while run-manifest/derived-stream/verification/provenance execution remains unimplemented (Phases 5.2–5.6). Schemas/domains below are normative; no hash vectors are invented in design—P5.1/P5.2/P5.4 generate and pin golden vectors in tests.
+**Status:** Phase 5.0.1 design decisions closed; **Phase 5.1 implemented definition canonicalization, definition hash and experiment ID** (see [phase5-1-report.md](phase5-1-report.md)); run-manifest/derived-stream/verification/provenance execution remains unimplemented (Phases 5.2–5.6). Definition hash/ID golden vectors are pinned in `tests/experiment_contract.rs`; later P5.2/P5.4 vectors will be generated/pinned in their tests.
 
 ## 1. Five non-conflated layers
 

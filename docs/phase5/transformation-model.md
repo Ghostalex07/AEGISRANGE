@@ -1,6 +1,6 @@
 # Phase 5 — Transformation Model and Deterministic Semantics
 
-**Status:** Phase 5.0.1 design decisions closed and approved; transformation execution remains unimplemented (Phase 5.2+). Normative semantics for `aegis.transform.v1` and `aegis.canonical-json.v1` are frozen for implementation; golden execution vectors will be pinned in P5.2/P5.3.
+**Status:** Phase 5.0.1 design decisions closed; Phase 5.1 implemented structural validation of transformation definitions and the definition canonical JSON/number policy, while transformation execution remains unimplemented (Phase 5.2+). Normative semantics for `aegis.transform.v1` and `aegis.canonical-json.v1` are frozen; golden execution vectors will be pinned in P5.2/P5.3.
 
 ## 1. Input model and frame preservation
 

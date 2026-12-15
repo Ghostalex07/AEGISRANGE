@@ -3,6 +3,7 @@
 pub mod cli;
 pub mod event;
 pub mod experiment;
+pub mod experiment_contract;
 pub mod hashing;
 pub mod ingest;
 pub mod jsonl;

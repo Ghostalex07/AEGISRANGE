@@ -1,6 +1,6 @@
 # Phase 5 — Execution Architecture
 
-**Status:** Phase 5.0 design only. No modules, commands or files described here are implemented. Normative behavior is in `experiment-contract.md`, `transformation-model.md` and `provenance-and-integrity.md`.
+**Status:** Phase 5.0 design; Phase 5.1 implements only `src/experiment_contract.rs` and `aegis experiment validate` (see [phase5-1-report.md](phase5-1-report.md)). Transformation engine, run/manifests, publication, verification and comparison described below remain unimplemented. Normative behavior is in `experiment-contract.md`, `transformation-model.md` and `provenance-and-integrity.md`.
 
 ## 1. Recommended model: stateless experiment artifacts over read-only evidence
 
@@ -116,7 +116,7 @@ aegis experiment verify <STORE> <MANIFEST.json> [--output <FILE>] [--format text
 aegis experiment compare <STORE> <MANIFEST.json> [--format text|json]
 ```
 
-- `inspect` is not a separate v1 command: `verify --format json` exposes the verified definition, step/hash summary and binding; `compare --format json` exposes differences. This avoids a command that would display untrusted manifest metadata without verification.
+Only `experiment validate` is implemented in Phase 5.1 (`aegis.experiment/v0.2` strict definition validation; see [phase5-1-report.md](phase5-1-report.md)); `run`, `verify` and `compare` remain future proposals. `inspect` is not a separate v1 command: `verify --format json` exposes the verified definition, step/hash summary and binding; `compare --format json` exposes differences. This avoids a command that would display untrusted manifest metadata without verification.
 - Reasons for adjustments to the suggested command shapes: file-based manifest verification avoids requiring a SQLite experiment catalog; `verify` takes a manifest path instead of an experiment ID because IDs are content-derived and manifests are portable; `run` requires output+manifest files to avoid partial stdout and make provenance mandatory.
 - Error output follows existing CLI convention: deterministic typed issue codes/messages; stdout only for reports/status as controlled by format; BrokenPipe on success preserves exit code; stdout write failures exit 3; stderr failure never masks exit code. No ANSI/color/locale-dependent output.
 

@@ -1,6 +1,6 @@
 # Phase 5 — Experiment Contract (`aegis.experiment/v0.2`)
 
-**Status:** Phase 5.0.1 design decisions closed and approved (2026-12-15); Phase 5.1 implementation is next and its status will be recorded in `phase5-1-report.md`. The normative rules below are frozen for `aegis.experiment/v0.2`; later phases may add only new versioned contracts.
+**Status:** Phase 5.0.1 design decisions closed; **Phase 5.1 implemented the definition contract, strict validation, deterministic canonicalization/hash/ID and `aegis experiment validate`** (see [phase5-1-report.md](phase5-1-report.md)). Transformation execution/manifests/verification remain unimplemented. The normative rules below are frozen for `aegis.experiment/v0.2`; later phases may add only new versioned contracts.
 
 ## 1. Decision summary
 
@@ -47,7 +47,7 @@ Existing `aegis.experiment/v0.1` validation and fixtures stay unchanged. `interp
 | `schema_version` | Required exact string `aegis.experiment/v0.2`. Unknown versions are rejected, not reinterpreted. |
 | `transform_contract` | Required exact string `aegis.transform.v1`; selects transformation/selection semantics. |
 | `title` | Required string, 1–200 Unicode scalar values; descriptive only, participates in definition hash. |
-| `description` | Optional string, 1–2 000 Unicode scalar values; absent is distinct from empty/other values and canonical encoding includes only present members. No hidden normalization. |
+| `description` | Optional string, 1–2 000 Unicode scalar values; empty string and `null` are rejected; absent is distinct from present. Canonical encoding includes only present members; no hidden normalization. |
 | `seed` | Required JSON unsigned integer, `0..=9007199254740991` (2^53−1, consistent with existing experiment schema); governs seeded selection only. |
 | `source` | Required object with exactly `ingestion_id` matching `^ing_[0-9a-f]{32}$`. No paths, URLs, dataset names or hashes. |
 | `limits` | Required object with exact fields `max_output_bytes`, `max_output_records`, `max_output_record_bytes`; all unsigned integers within hard ceilings: 268 435 456 / 100 000 / 1 048 576 respectively (default ingestion ceilings). `max_output_record_bytes >= 1`. |
@@ -112,7 +112,9 @@ Validation happens in two layers:
 1. **Static definition validation** (`experiment validate`): bounded read → strict unique-key parse → JSON Schema/typed validation (`deny_unknown_fields`) → canonicalization and derived ID computation → static semantic checks (contracts, limits ≤ hard ceilings, unique transformation IDs, valid pointers, valid selector/order shapes, literal JSON depth/size). It does not open a store and never resolves paths.
 2. **Runtime preconditions** (`experiment run`): verify source evidence and execute operations; missing records/fields, existing `add_field` target, rename conflict, type mismatch, order not a permutation of selected slots, timestamp overflow, and output limit exceedance fail with exit **28** `TRANSFORMATION_FAILED`. No target is published and no manifest is produced.
 
-Stable issue codes are pinned by P5.1/P5.3; representative codes include `UNSUPPORTED_EXPERIMENT_SCHEMA`, `UNSUPPORTED_TRANSFORM_CONTRACT`, `EXPERIMENT_BODY_TOO_LARGE`, `EXPERIMENT_LIMIT_EXCEEDED`, `DUPLICATE_TRANSFORM_ID`, `UNKNOWN_TRANSFORM_OP`, `INVALID_JSON_POINTER`, `TRANSFORM_TARGET_MISSING`, `TRANSFORM_TARGET_EXISTS`, `TRANSFORM_TYPE_MISMATCH`, `TRANSFORM_ORDER_INVALID`, `TRANSFORM_TIMESTAMP_INVALID`, `TRANSFORM_TIMESTAMP_OVERFLOW`, `TRANSFORM_OUTPUT_LIMIT`.
+Pinned Phase 5.1 definition-validation issue codes (all exit 27 except file/read `FILE_NOT_FOUND`/`IO_ERROR` exit 3): `EXPERIMENT_BODY_TOO_LARGE`, `EXPERIMENT_UTF8_INVALID`, `EXPERIMENT_SYNTAX_ERROR`, `EXPERIMENT_DUPLICATE_KEY`, `EXPERIMENT_RESOURCE_LIMIT`, `EXPERIMENT_ROOT_INVALID`, `EXPERIMENT_FIELD_MISSING`, `EXPERIMENT_FIELD_UNKNOWN`, `EXPERIMENT_FIELD_INVALID`, `UNSUPPORTED_EXPERIMENT_SCHEMA`, `UNSUPPORTED_TRANSFORM_CONTRACT`, `EXPERIMENT_LIMIT_EXCEEDED`, `EXPERIMENT_NUMBER_OUT_OF_RANGE`, `INVALID_TRANSFORM_ID`, `DUPLICATE_TRANSFORM_ID`, `UNKNOWN_TRANSFORM_OP`, `INVALID_SELECTOR`, `INVALID_JSON_POINTER`, `INVALID_TRANSFORM_PARAMETER`. Future runtime codes (Phases 5.2–5.4) include `TRANSFORM_TARGET_MISSING`, `TRANSFORM_TARGET_EXISTS`, `TRANSFORM_TYPE_MISMATCH`, `TRANSFORM_ORDER_INVALID`, `TRANSFORM_TIMESTAMP_INVALID`, `TRANSFORM_TIMESTAMP_OVERFLOW`, `TRANSFORM_OUTPUT_LIMIT` (exit 28).
+
+CLI Phase 5.1 behavior: `aegis experiment validate <EXPERIMENT> [--format text|json]` reads only the bounded regular definition file, writes a deterministic report to stdout (status, schema/contract versions, experiment ID/definition hash/transformation count on success; typed issue code/message on failure/error) without dumping title/description/source/value/pointer data, never opens SQLite or executes transformations, exits 0 valid / 27 invalid / 3 file-read error / 2 usage. Exact report fields/examples are in [phase5-1-report.md](phase5-1-report.md).
 
 No default is silently injected for missing required fields. There are no environment variables, locale settings, absolute paths or timestamps in the contract.
 

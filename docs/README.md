@@ -16,11 +16,13 @@ English is the primary language for current project documentation. Historical Ph
 - [Phase 3.2.1 Test Matrix](phase3-2-1/test-matrix.md)
 - [Phase 3.2 Security Review](phase3-2/security-review.md)
 - [Phase 4 Closure Report and Benchmarks](phase4/p4-8-report.md) — implemented reconstruction/replay/verify-replay, hardening and measured results
-- [Phase 5.0 Design Report](phase5/report.md) — controlled fault injection research/design; Phase 5.0.1 decisions closed, implementation tracked separately (not fault injection yet)
+- [Phase 5.0 Design Report](phase5/report.md) — controlled fault injection research/design; Phase 5.0.1 decisions closed
+- [Phase 5.1 Implementation Report](phase5/phase5-1-report.md) — experiment definition contract/validator and deterministic identity (no transformation execution/fault injection yet)
 
-## Phase 5 design (Phase 5.0.1 decisions closed; implementation pending/partial — not fault injection)
+## Phase 5 design and Phase 5.1 implementation (Phase 5.0.1 decisions closed; contract validation implemented; transformation execution not implemented)
 
 - [Phase 5 Report](phase5/report.md) — architecture, taxonomy, provenance, comparison, security and roadmap
+- [Phase 5.1 Implementation Report](phase5/phase5-1-report.md) — `aegis experiment validate`, strict experiment definition contract, canonicalization/hash/ID
 - [Phase 5 Research](phase5/research.md)
 - [Problem Definition](phase5/problem-definition.md)
 - [Fault Taxonomy](phase5/fault-taxonomy.md)
@@ -32,7 +34,7 @@ English is the primary language for current project documentation. Historical Ph
 - [Security Review](phase5/security-review.md)
 - [Test Matrix](phase5/test-matrix.md)
 - [Implementation Plan](phase5/implementation-plan.md)
-- ADRs: [ADR-0022: declarative fault experiment contract (accepted for design)](decisions/0022-declarative-fault-experiment-contract.md), [ADR-0023: provenance, verification and comparison (proposed; implementation-dependent contracts pending)](decisions/0023-experiment-provenance-verification-and-comparison.md)
+- ADRs: [ADR-0022: declarative fault experiment contract (accepted for design; Phase 5.1 contract validation implemented)](decisions/0022-declarative-fault-experiment-contract.md), [ADR-0023: provenance, verification and comparison (proposed; implementation-dependent contracts pending)](decisions/0023-experiment-provenance-verification-and-comparison.md)
 
 ## Phase 4 implementation (Phase 4.1 contracts, implemented)
 
@@ -94,7 +96,7 @@ All ADRs live in [docs/decisions/](decisions/):
 - [ADR-0019](decisions/0019-source-identity-and-immutability.md) — Phase 3.2 source identity and immutability
 - [ADR-0020](decisions/0020-explicit-legacy-migration-and-verification-hardening.md) — Phase 3.2.1 explicit legacy migration and verification hardening
 - [ADR-0021](decisions/0021-reconstruction-and-deterministic-replay.md) — Phase 4 deterministic reconstruction and stateless replay (accepted, implemented)
-- [ADR-0022](decisions/0022-declarative-fault-experiment-contract.md) — Phase 5 declarative fault experiment contract and external derived artifacts (accepted for design, Phase 5.0.1)
+- [ADR-0022](decisions/0022-declarative-fault-experiment-contract.md) — Phase 5 declarative fault experiment contract and external derived artifacts (accepted for design Phase 5.0.1; Phase 5.1 validation implemented)
 - [ADR-0023](decisions/0023-experiment-provenance-verification-and-comparison.md) — Phase 5 provenance, independent verification and first-divergence comparison (proposed; implementation-dependent contracts pending Phases 5.4–5.6)
 
 ## Ingestion

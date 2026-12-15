@@ -17,6 +17,8 @@ const DOMAIN_INGESTION: &[u8] = b"aegis.ingestion.v1\0";
 const DOMAIN_REPLAY_CONFIG: &[u8] = b"aegis.replay.config.v1\0";
 const DOMAIN_MANIFEST_HASH: &[u8] = b"aegis.replay.manifest-hash.v1\0";
 const DOMAIN_REPLAY_ID: &[u8] = b"aegis.replay.id.v1\0";
+const DOMAIN_EXPERIMENT_DEFINITION_HASH: &[u8] = b"aegis.experiment.definition-hash.v1\0";
+const DOMAIN_EXPERIMENT_ID: &[u8] = b"aegis.experiment.id.v1\0";
 
 fn prefixed_hex(hash: &blake3::Hash) -> String {
     format!("blake3:{}", hash.to_hex())
@@ -167,6 +169,24 @@ pub fn replay_id(manifest_hash_value: &str) -> String {
     let digest = hasher.finalize();
     let hex = digest.to_hex();
     format!("rep_{}", &hex.as_str()[..32])
+}
+
+/// Canonical experiment-definition body hash, using the Phase 5 definition domain.
+pub fn experiment_definition_hash(canonical_definition_bytes: &[u8]) -> String {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(DOMAIN_EXPERIMENT_DEFINITION_HASH);
+    hasher.update(canonical_definition_bytes);
+    prefixed_hex(&hasher.finalize())
+}
+
+/// Deterministic experiment identifier derived from the definition hash string.
+pub fn experiment_id(definition_hash_value: &str) -> String {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(DOMAIN_EXPERIMENT_ID);
+    update_length_prefixed(&mut hasher, definition_hash_value.as_bytes());
+    let digest = hasher.finalize();
+    let hex = digest.to_hex();
+    format!("exp_{}", &hex.as_str()[..32])
 }
 
 pub(crate) fn is_valid_blake3_hash(value: &str) -> bool {

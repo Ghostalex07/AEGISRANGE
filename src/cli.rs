@@ -3,8 +3,9 @@ use crate::ingest::{IngestIssue, IngestReport, IngestStatus, ingest_reader};
 use crate::jsonl::{
     DEFAULT_MAX_FILE_BYTES, DEFAULT_MAX_RECORD_BYTES, DEFAULT_MAX_RECORDS, JsonlLimits, Terminator,
 };
-use crate::publication::AtomicNewFile;
-use crate::reconstruct::reconstruct_to_writer;
+use crate::publication::{AtomicNewFile, build_and_publish_replay_pair};
+use crate::reconstruct::{Phase4Error, reconstruct_to_writer};
+use crate::replay::replay_to_writer;
 use crate::safe_path::DatasetRoot;
 use crate::store::{
     CheckpointView, Store, StoreError, StoreIngestOutcome, StoreInspection, VerifyReport,
@@ -102,6 +103,25 @@ enum StoreCommand {
         /// Optional new output file (refuses existing targets)
         #[arg(long, value_name = "FILE")]
         output: Option<PathBuf>,
+    },
+
+    /// Replay exact stored bytes with semantic revalidation and optional manifest
+    Replay {
+        /// Path to the SQLite store file
+        #[arg(value_name = "STORE")]
+        store: PathBuf,
+
+        /// Exact ingestion identifier (ing_...)
+        #[arg(value_name = "INGESTION_ID")]
+        ingestion_id: String,
+
+        /// Optional new replay output file (refuses existing targets)
+        #[arg(long, value_name = "FILE")]
+        output: Option<PathBuf>,
+
+        /// Optional new canonical manifest file published last as commit marker
+        #[arg(long, value_name = "FILE")]
+        manifest: Option<PathBuf>,
     },
 
     /// Explicitly migrate a legacy store to the current source identity schema
@@ -345,6 +365,19 @@ fn run_store_command(
             ingestion_id,
             output,
         } => run_reconstruct_command(stdout, stderr, &store, &ingestion_id, output.as_deref()),
+        StoreCommand::Replay {
+            store,
+            ingestion_id,
+            output,
+            manifest,
+        } => run_replay_command(
+            stdout,
+            stderr,
+            &store,
+            &ingestion_id,
+            output.as_deref(),
+            manifest.as_deref(),
+        ),
         StoreCommand::Migrate { store } => match Store::migrate(&store) {
             Ok(()) => {
                 let rendered = format!("OK store migrated {STORE_SCHEMA_VERSION}\n");
@@ -426,6 +459,128 @@ fn run_reconstruct_command(
             }
         }
     }
+}
+
+fn report_phase4_error(stderr: &mut impl Write, error: &Phase4Error) -> u8 {
+    let exit_code = error.exit_code();
+    let _ = write_validation_error(stderr, error.code(), &error.to_string());
+    exit_code
+}
+
+fn run_replay_command(
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+    store: &Path,
+    ingestion_id: &str,
+    output: Option<&Path>,
+    manifest: Option<&Path>,
+) -> u8 {
+    match (output, manifest) {
+        (Some(output_target), Some(manifest_target)) => {
+            let result = build_and_publish_replay_pair(
+                output_target,
+                manifest_target,
+                store,
+                |writer| replay_to_writer(store, ingestion_id, writer),
+                |writer, report| {
+                    let bytes = report.manifest.canonical_bytes();
+                    writer.write_all(&bytes).map_err(|error| Phase4Error::Io {
+                        message: format!("cannot write temporary manifest file: {error}"),
+                    })
+                },
+            );
+            match result {
+                Ok(()) => EXIT_OK,
+                Err(error) => report_phase4_error(stderr, &error),
+            }
+        }
+        (Some(output_target), None) => {
+            let mut atomic = match AtomicNewFile::create(output_target, store) {
+                Ok(atomic) => atomic,
+                Err(error) => return report_phase4_error(stderr, &error),
+            };
+            if let Err(error) = replay_to_writer(store, ingestion_id, atomic.writer()) {
+                return report_phase4_error(stderr, &error);
+            }
+            match atomic.sync_and_publish() {
+                Ok(()) => EXIT_OK,
+                Err(error) => report_phase4_error(stderr, &error),
+            }
+        }
+        (None, None) => match replay_to_writer(store, ingestion_id, stdout) {
+            Ok(_) => EXIT_OK,
+            Err(error) if error.write_error_kind() == Some(io::ErrorKind::BrokenPipe) => EXIT_OK,
+            Err(error) => report_phase4_error(stderr, &error),
+        },
+        (None, Some(manifest_target)) => {
+            run_replay_stdout_with_manifest(stdout, stderr, store, ingestion_id, manifest_target)
+        }
+    }
+}
+
+fn run_replay_stdout_with_manifest(
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+    store: &Path,
+    ingestion_id: &str,
+    manifest_target: &Path,
+) -> u8 {
+    let mut manifest_file = match AtomicNewFile::create_manifest(manifest_target, store) {
+        Ok(file) => file,
+        Err(error) => return report_phase4_error(stderr, &error),
+    };
+    let report = match replay_to_writer(store, ingestion_id, stdout) {
+        Ok(report) => report,
+        Err(error) if error.write_error_kind() == Some(io::ErrorKind::BrokenPipe) => {
+            let incomplete = Phase4Error::PublicationIncomplete {
+                message: format!(
+                    "stdout closed before manifest '{}' publication; manifest was not published and stdout cannot be rolled back",
+                    manifest_target.display()
+                ),
+            };
+            return report_phase4_error(stderr, &incomplete);
+        }
+        Err(error) => return report_phase4_error(stderr, &error),
+    };
+
+    let bytes = report.manifest.canonical_bytes();
+    if let Err(error) = manifest_file.writer().write_all(&bytes) {
+        let incomplete = Phase4Error::PublicationIncomplete {
+            message: format!(
+                "replay output was written to stdout but manifest '{}' temporary write failed: {error}; manifest was not published",
+                manifest_target.display()
+            ),
+        };
+        return report_phase4_error(stderr, &incomplete);
+    }
+    if let Err(error) = manifest_file.prepare() {
+        let incomplete = Phase4Error::PublicationIncomplete {
+            message: format!(
+                "replay output was written to stdout but manifest '{}' temporary sync failed: {error}; manifest was not published",
+                manifest_target.display()
+            ),
+        };
+        return report_phase4_error(stderr, &incomplete);
+    }
+    if let Err(error) = manifest_file.publish() {
+        let incomplete = Phase4Error::PublicationIncomplete {
+            message: format!(
+                "replay output was written to stdout but manifest '{}' could not be published: {error}; stdout cannot be rolled back",
+                manifest_target.display()
+            ),
+        };
+        return report_phase4_error(stderr, &incomplete);
+    }
+    if let Err(error) = manifest_file.sync_parent() {
+        let incomplete = Phase4Error::PublicationIncomplete {
+            message: format!(
+                "manifest '{}' was published after stdout replay but parent directory sync failed; durable commit not confirmed: {error}",
+                manifest_target.display()
+            ),
+        };
+        return report_phase4_error(stderr, &incomplete);
+    }
+    EXIT_OK
 }
 
 fn write_rendered_output(

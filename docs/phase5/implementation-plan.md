@@ -1,6 +1,6 @@
 # Phase 5 — Implementation Plan (Phases 5.1–5.7)
 
-**Status:** Phase 5.0.1 architecture decisions approved and closed (2026-12-15). **Phase 5.1 completed** ([phase5-1-report.md](phase5-1-report.md)); **Phase 5.2 completed** engine/writer infrastructure ([phase5-2-report.md](phase5-2-report.md)); **Phase 5.3 completed** all nine deterministic operation primitives ([phase5-3-report.md](phase5-3-report.md)); **Phase 5.4 completed** read-only evidence integration, `aegis experiment run`, manifests and publication ([phase5-4-report.md](phase5-4-report.md)); **Phase 5.5 completed** independent `aegis experiment verify` ([phase5-5-report.md](phase5-5-report.md)). Comparison and later phases remain unimplemented and gated. Each phase has explicit scope, non-goals, acceptance criteria, tests, security requirements, expected files, dependencies and exit criteria.
+**Status:** Phase 5.0.1 architecture decisions approved and closed (2026-12-15). **Phase 5.1 completed** ([phase5-1-report.md](phase5-1-report.md)); **Phase 5.2 completed** engine/writer infrastructure ([phase5-2-report.md](phase5-2-report.md)); **Phase 5.3 completed** all nine deterministic operation primitives ([phase5-3-report.md](phase5-3-report.md)); **Phase 5.4 completed** read-only evidence integration, `aegis experiment run`, manifests and publication ([phase5-4-report.md](phase5-4-report.md)); **Phase 5.5 completed** independent `aegis experiment verify` ([phase5-5-report.md](phase5-5-report.md)); **Phase 5.6 completed** observational `aegis experiment compare` and first-divergence attribution ([phase5-6-report.md](phase5-6-report.md)). Phase 5.7 hardening/benchmarks/closure remains unimplemented and gated. Each phase has explicit scope, non-goals, acceptance criteria, tests, security requirements, expected files, dependencies and exit criteria.
 
 ## Global constraints (all phases)
 
@@ -93,11 +93,13 @@
 
 ## Phase 5.6 — Comparison, divergence attribution and `experiment compare`
 
+**Status: completed** (see [phase5-6-report.md](phase5-6-report.md); `aegis experiment compare <STORE> <MANIFEST> [--format text|json]`, Phase 5.5 integrity gate, streaming byte/framing/record/JSON Pointer comparison, provenance matching and conservative first-observed/first-responsible/last-affecting attribution, deterministic text/JSON reports; 31 new tests, 376 total; no Phase 5.7 closure or detection/diagnosis).
+
 **Scope:** Implement baseline original vs cumulative step/final comparison: first differing raw 0-based byte offset/length/hash/bytes, record-level provenance alignment/counts (modified/dropped/duplicated/moved), JSON Pointer field diff repr/classification, earliest-step attribution, conservative byte_identical/provenance reporting, deterministic text/JSON report, bounded streaming/no mutation, CLI `experiment compare`.
 
 **Non-goals:** No detection evaluation/PASS/FAIL diagnosis, no Sigma, no hypothesis/assertion engine, no new transforms, no persistent diff archive.
 
-**Expected files:** `src/experiment.rs` compare/report portion, `src/cli.rs` `experiment compare`, `tests/experiment_compare_api.rs`/`tests/cli_experiment_compare.rs`, `docs/phase5/p5-6-report.md`.
+**Expected files (implemented):** `src/experiment_compare.rs` (new compare report/error/gate/streaming/JSON diff/attribution module), `src/transform.rs` crate-private trace API, `src/experiment_verify.rs` crate-visibility reuse, `src/cli.rs` `experiment compare`, `src/lib.rs` module export, `tests/experiment_compare_api.rs` (22 tests), `tests/cli_experiment_compare.rs` (4 tests), module unit tests (5), `docs/phase5/phase5-6-report.md`.
 
 **Tests/acceptance:** P5-CMP-001..006; each operation/combination attribution; reorder/duplicate/drop/empty-line/NONE cases; transform-away-and-back byte-identical with non-empty steps; large output streaming/first diff late; report determinism/TZ/locale/CWD; failure ordering; text/JSON outputs; exit 0 on differences; no store/manifest/output mutation; full gates.
 

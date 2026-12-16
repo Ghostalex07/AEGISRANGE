@@ -241,45 +241,45 @@ impl From<io::Error> for ExperimentVerifyError {
 }
 
 #[derive(Debug, Clone)]
-struct ManifestStep {
-    step_index: u64,
-    transform_id: String,
-    op: String,
-    affected_record_count: u64,
-    before_stream_hash: String,
-    after_stream_hash: String,
-    output_byte_count: u64,
-    output_record_count: u64,
-    output_empty_line_count: u64,
+pub(crate) struct ManifestStep {
+    pub(crate) step_index: u64,
+    pub(crate) transform_id: String,
+    pub(crate) op: String,
+    pub(crate) affected_record_count: u64,
+    pub(crate) before_stream_hash: String,
+    pub(crate) after_stream_hash: String,
+    pub(crate) output_byte_count: u64,
+    pub(crate) output_record_count: u64,
+    pub(crate) output_empty_line_count: u64,
 }
 
 #[derive(Debug, Clone)]
-struct ParsedManifest {
-    manifest_contract: String,
-    transform_contract: String,
-    canonical_json_contract: String,
-    definition_hash: String,
-    experiment_id: String,
-    definition: ExperimentDefinition,
-    definition_canonical_bytes: Vec<u8>,
-    ingestion_id: String,
-    ingestion_state: String,
-    verification_level: String,
-    source_contract: Option<String>,
-    full_source_hash: Option<String>,
-    input_evidence_hash: String,
-    input_byte_count: u64,
-    input_record_count: u64,
-    input_empty_line_count: u64,
-    output_stream_hash: String,
-    output_byte_count: u64,
-    output_record_count: u64,
-    output_empty_line_count: u64,
-    steps: Vec<ManifestStep>,
-    status: String,
-    manifest_hash: String,
-    run_id: String,
-    canonical_format: bool,
+pub(crate) struct ParsedManifest {
+    pub(crate) manifest_contract: String,
+    pub(crate) transform_contract: String,
+    pub(crate) canonical_json_contract: String,
+    pub(crate) definition_hash: String,
+    pub(crate) experiment_id: String,
+    pub(crate) definition: ExperimentDefinition,
+    pub(crate) definition_canonical_bytes: Vec<u8>,
+    pub(crate) ingestion_id: String,
+    pub(crate) ingestion_state: String,
+    pub(crate) verification_level: String,
+    pub(crate) source_contract: Option<String>,
+    pub(crate) full_source_hash: Option<String>,
+    pub(crate) input_evidence_hash: String,
+    pub(crate) input_byte_count: u64,
+    pub(crate) input_record_count: u64,
+    pub(crate) input_empty_line_count: u64,
+    pub(crate) output_stream_hash: String,
+    pub(crate) output_byte_count: u64,
+    pub(crate) output_record_count: u64,
+    pub(crate) output_empty_line_count: u64,
+    pub(crate) steps: Vec<ManifestStep>,
+    pub(crate) status: String,
+    pub(crate) manifest_hash: String,
+    pub(crate) run_id: String,
+    pub(crate) canonical_format: bool,
 }
 
 fn manifest_invalid(message: impl Into<String>) -> ExperimentVerifyError {
@@ -600,7 +600,7 @@ fn serialize_manifest(
     output.into_bytes()
 }
 
-fn parse_manifest_bytes(bytes: &[u8]) -> Result<ParsedManifest, ExperimentVerifyError> {
+pub(crate) fn parse_manifest_bytes(bytes: &[u8]) -> Result<ParsedManifest, ExperimentVerifyError> {
     if bytes.len() > MAX_EXPERIMENT_MANIFEST_BYTES {
         return Err(manifest_invalid(format!(
             "manifest exceeds maximum size of {MAX_EXPERIMENT_MANIFEST_BYTES} bytes"
@@ -680,7 +680,7 @@ fn open_readonly_nonblocking(path: &Path) -> io::Result<File> {
     }
 }
 
-fn read_manifest_file(path: &Path) -> Result<Vec<u8>, ExperimentVerifyError> {
+pub(crate) fn read_manifest_file(path: &Path) -> Result<Vec<u8>, ExperimentVerifyError> {
     let metadata = std::fs::metadata(path).map_err(|error| {
         let status = if error.kind() == io::ErrorKind::NotFound {
             "missing"
@@ -790,7 +790,7 @@ fn same_physical_path(first: &Path, second: &Path) -> bool {
     }
 }
 
-fn equivalent_path(first: &Path, second: &Path) -> bool {
+pub(crate) fn equivalent_path(first: &Path, second: &Path) -> bool {
     if same_physical_path(first, second) {
         return true;
     }
@@ -809,7 +809,7 @@ fn equivalent_path(first: &Path, second: &Path) -> bool {
     }
 }
 
-fn store_sidecars(store: &Path) -> [PathBuf; 3] {
+pub(crate) fn store_sidecars(store: &Path) -> [PathBuf; 3] {
     ["-wal", "-shm", "-journal"].map(|suffix| {
         let mut path = store.as_os_str().to_os_string();
         path.push(suffix);
@@ -1747,17 +1747,30 @@ fn verify_with_store(
     Ok(())
 }
 
-struct PrivateSpoolDir {
+pub(crate) struct PrivateSpoolDir {
     path: PathBuf,
 }
 
 impl PrivateSpoolDir {
-    fn create() -> Result<Self, ExperimentVerifyError> {
+    pub(crate) fn create() -> Result<Self, ExperimentVerifyError> {
         static NEXT_ID: AtomicU64 = AtomicU64::new(0);
         let base = std::env::temp_dir();
+        let random = std::fs::File::open("/dev/urandom")
+            .ok()
+            .and_then(|mut file| {
+                let mut bytes = [0u8; 8];
+                file.read_exact(&mut bytes).ok()?;
+                Some(u64::from_ne_bytes(bytes))
+            });
         for _ in 0..64 {
             let id = NEXT_ID.fetch_add(1, AtomicOrdering::Relaxed);
-            let path = base.join(format!(".aegis-verify-{}-{id}.tmp", std::process::id()));
+            let path = match random {
+                Some(random) => base.join(format!(
+                    ".aegis-verify-{}-{id}-{random:016x}.tmp",
+                    std::process::id()
+                )),
+                None => base.join(format!(".aegis-verify-{}-{id}.tmp", std::process::id())),
+            };
             let mut builder = std::fs::DirBuilder::new();
             #[cfg(unix)]
             {
@@ -1782,7 +1795,7 @@ impl PrivateSpoolDir {
         })
     }
 
-    fn path(&self) -> &Path {
+    pub(crate) fn path(&self) -> &Path {
         &self.path
     }
 }
@@ -1872,13 +1885,35 @@ pub fn verify_experiment(
     check_path_conflicts(manifest_path, output_path, store_path)?;
     let manifest_bytes = read_manifest_file(manifest_path)?;
     let parsed = parse_manifest_bytes(&manifest_bytes)?;
+    verify_experiment_parsed(&parsed, output_path, store_path)
+}
+
+pub(crate) fn verify_experiment_parsed(
+    parsed: &ParsedManifest,
+    output_path: &Path,
+    store_path: Option<&Path>,
+) -> Result<ExperimentVerifyReport, ExperimentVerifyError> {
+    if let Some(store) = store_path {
+        let sidecars = store_sidecars(store);
+        if equivalent_path(output_path, store)
+            || sidecars
+                .iter()
+                .any(|sidecar| equivalent_path(output_path, sidecar))
+        {
+            return Err(ExperimentVerifyError::PathConflict {
+                message:
+                    "output path must not resolve to the evidence store or its SQLite sidecars"
+                        .to_owned(),
+            });
+        }
+    }
     let scope = if store_path.is_some() {
         "store_verified"
     } else {
         "self_contained"
     };
-    let mut report = report_from_parsed(&parsed, scope);
-    let self_issues = self_consistency_issues(&parsed);
+    let mut report = report_from_parsed(parsed, scope);
+    let self_issues = self_consistency_issues(parsed);
     if !self_issues.is_empty() {
         report.issues = self_issues;
         report.steps_consistent = false;
@@ -1886,7 +1921,7 @@ pub fn verify_experiment(
     }
     report.steps_consistent = true;
     if let Some(store) = store_path {
-        verify_with_store(&parsed, output_path, store, &mut report)?;
+        verify_with_store(parsed, output_path, store, &mut report)?;
     } else {
         let (mut output_file, _) = open_output_file(output_path)?;
         let scan = match scan_output(
@@ -1903,12 +1938,12 @@ pub fn verify_experiment(
             }
         };
         let mut output_issues = scan.issues.clone();
-        compare_output_scan(&parsed, &scan, &mut output_issues, &mut report.issues);
+        compare_output_scan(parsed, &scan, &mut output_issues, &mut report.issues);
         report.actual_output_stream_hash = Some(scan.actual_stream_hash.clone());
         report.actual_output_byte_count = Some(scan.actual_byte_count);
         report.actual_output_record_count = Some(scan.actual_record_count);
         report.actual_output_empty_line_count = Some(scan.actual_empty_line_count);
-        report.output_status = Some(scan_output_status(&parsed, &scan).to_owned());
+        report.output_status = Some(scan_output_status(parsed, &scan).to_owned());
         report.output_verified = output_issues.is_empty();
         report.source_evidence_verified = false;
         report.reexecution_verified = false;

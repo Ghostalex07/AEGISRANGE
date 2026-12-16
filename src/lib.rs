@@ -3,6 +3,7 @@
 pub mod cli;
 pub mod event;
 pub mod experiment;
+pub mod experiment_compare;
 pub mod experiment_contract;
 pub mod experiment_manifest;
 pub mod experiment_verify;

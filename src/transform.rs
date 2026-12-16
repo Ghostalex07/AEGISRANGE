@@ -2110,6 +2110,433 @@ where
     })
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct TraceRecord {
+    pub(crate) working_index: u64,
+    pub(crate) lineage: RecordLineage,
+    pub(crate) slot_terminator: Terminator,
+    pub(crate) state: PayloadState,
+    pub(crate) payload_hash: String,
+    pub(crate) original_position: Option<u64>,
+    pub(crate) applied_steps_mask: u64,
+    pub(crate) observable_steps_mask: u64,
+    pub(crate) payload_change_steps_mask: u64,
+    pub(crate) framing_change_steps_mask: u64,
+    pub(crate) reorder_move_steps_mask: u64,
+    pub(crate) added_step: Option<u64>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct TraceRemoved {
+    pub(crate) source_record_index: u64,
+    pub(crate) copy_ordinal: u64,
+    pub(crate) source_line_number: u64,
+    pub(crate) original_position: Option<u64>,
+    pub(crate) step_index: u64,
+    pub(crate) transform_id: String,
+    pub(crate) op: String,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct ExperimentTrace {
+    pub(crate) report: PipelineReport,
+    pub(crate) final_records: Vec<TraceRecord>,
+    pub(crate) removed_originals: Vec<TraceRemoved>,
+    pub(crate) removed_copy_count: u64,
+    pub(crate) first_removed_copy: Option<TraceRemoved>,
+    pub(crate) removed_by_step: Vec<u64>,
+}
+
+#[derive(Debug, Clone)]
+struct SpoolRecordMeta {
+    position: u64,
+    slot_terminator: Terminator,
+    state: PayloadState,
+    payload_hash: String,
+    lineage: RecordLineage,
+}
+
+#[derive(Debug, Clone)]
+struct KeyTraceState {
+    lineage: RecordLineage,
+    original_position: Option<u64>,
+    applied_steps_mask: u64,
+    observable_steps_mask: u64,
+    payload_change_steps_mask: u64,
+    framing_change_steps_mask: u64,
+    reorder_move_steps_mask: u64,
+    added_step: Option<u64>,
+    final_position: u64,
+    final_slot_terminator: Terminator,
+    final_state: PayloadState,
+    final_payload_hash: String,
+}
+
+fn record_key(meta: &SpoolRecordMeta) -> (u64, u64) {
+    (
+        meta.lineage.source_record_index(),
+        meta.lineage.copy_ordinal(),
+    )
+}
+
+fn record_bit(step_index: u64) -> u64 {
+    if step_index < 64 {
+        1u64 << step_index
+    } else {
+        0
+    }
+}
+
+fn scan_spool_records(
+    spool: &TempSpool,
+) -> Result<(StreamStats, Vec<SpoolRecordMeta>), TransformError> {
+    let mut reader = spool.reader()?;
+    let mut hasher = ExperimentStreamHasher::new();
+    let mut byte_count = 0u64;
+    let mut record_count = 0u64;
+    let mut empty_line_count = 0u64;
+    let mut working_index = 0u64;
+    let mut last_was_none = false;
+    let mut records = Vec::new();
+    while let Some(frame) = reader.next_frame()? {
+        if last_was_none {
+            return Err(TransformError::frame(
+                None,
+                None,
+                "spool frame follows a NONE-terminated record",
+            ));
+        }
+        match frame {
+            WorkingFrame::EmptyLine(empty) => {
+                if empty.terminator == Terminator::None {
+                    return Err(TransformError::frame(
+                        None,
+                        Some(empty.source_line_number),
+                        "spool empty-line frame requires LF or CRLF terminator",
+                    ));
+                }
+                let bytes = empty.terminator.as_bytes();
+                byte_count = checked_frame_counter(
+                    byte_count,
+                    bytes.len() as u64,
+                    "stream byte counter",
+                    None,
+                    Some(empty.source_line_number),
+                )?;
+                empty_line_count = checked_frame_counter(
+                    empty_line_count,
+                    1,
+                    "stream empty-line counter",
+                    None,
+                    Some(empty.source_line_number),
+                )?;
+                hasher.update(bytes);
+            }
+            WorkingFrame::Record(record) => {
+                let payload = record.record.payload();
+                if payload.is_empty() {
+                    return Err(TransformError::frame(
+                        Some(record.record.lineage.source_record_index),
+                        Some(record.record.lineage.source_line_number),
+                        "spool record payload must not be empty",
+                    ));
+                }
+                let payload_len = u64::try_from(payload.len()).map_err(|_| {
+                    TransformError::frame(
+                        Some(record.record.lineage.source_record_index),
+                        Some(record.record.lineage.source_line_number),
+                        "stream payload length overflow",
+                    )
+                })?;
+                byte_count = checked_frame_counter(
+                    byte_count,
+                    payload_len,
+                    "stream byte counter",
+                    Some(record.record.lineage.source_record_index),
+                    Some(record.record.lineage.source_line_number),
+                )?;
+                byte_count = checked_frame_counter(
+                    byte_count,
+                    record.slot_terminator.len(),
+                    "stream byte counter",
+                    Some(record.record.lineage.source_record_index),
+                    Some(record.record.lineage.source_line_number),
+                )?;
+                record_count = checked_frame_counter(
+                    record_count,
+                    1,
+                    "stream record counter",
+                    Some(record.record.lineage.source_record_index),
+                    Some(record.record.lineage.source_line_number),
+                )?;
+                hasher.update(payload);
+                hasher.update(record.slot_terminator.as_bytes());
+                last_was_none = record.slot_terminator == Terminator::None;
+                records.push(SpoolRecordMeta {
+                    position: working_index,
+                    slot_terminator: record.slot_terminator,
+                    state: record.record.state(),
+                    payload_hash: payload_hash(payload),
+                    lineage: record.record.lineage().clone(),
+                });
+                working_index = checked_frame_counter(
+                    working_index,
+                    1,
+                    "stream working index",
+                    Some(record.record.lineage.source_record_index),
+                    Some(record.record.lineage.source_line_number),
+                )?;
+            }
+        }
+    }
+    Ok((
+        StreamStats {
+            byte_count,
+            record_count,
+            empty_line_count,
+            stream_hash: hasher.finalize(),
+        },
+        records,
+    ))
+}
+
+fn spool_map(records: Vec<SpoolRecordMeta>) -> BTreeMap<(u64, u64), SpoolRecordMeta> {
+    let mut map = BTreeMap::new();
+    for record in records {
+        map.insert(record_key(&record), record);
+    }
+    map
+}
+
+pub(crate) fn execute_experiment_definition_with_trace<I, W>(
+    definition: &ExperimentDefinition,
+    frames: I,
+    spool_dir: &Path,
+    output: &mut W,
+) -> Result<ExperimentTrace, TransformError>
+where
+    I: IntoIterator<Item = Result<InputFrame, TransformError>>,
+    W: Write,
+{
+    let operations: Vec<Operation> = definition
+        .transformations()
+        .iter()
+        .map(Operation::from_transformation)
+        .collect();
+    let (mut spool, mut current_stats) = load_input(frames, spool_dir)?;
+    let initial = current_stats.clone();
+    let (_, initial_records) = scan_spool_records(&spool)?;
+    let mut input_map = spool_map(initial_records);
+    let mut key_state: BTreeMap<(u64, u64), KeyTraceState> = BTreeMap::new();
+    for (key, meta) in &input_map {
+        key_state.insert(
+            *key,
+            KeyTraceState {
+                lineage: meta.lineage.clone(),
+                original_position: Some(meta.position),
+                applied_steps_mask: 0,
+                observable_steps_mask: 0,
+                payload_change_steps_mask: 0,
+                framing_change_steps_mask: 0,
+                reorder_move_steps_mask: 0,
+                added_step: None,
+                final_position: meta.position,
+                final_slot_terminator: meta.slot_terminator,
+                final_state: meta.state,
+                final_payload_hash: meta.payload_hash.clone(),
+            },
+        );
+    }
+    let limits = definition.limits();
+    let seed = definition.seed();
+    let mut summaries = Vec::with_capacity(operations.len());
+    let mut removed_originals = Vec::new();
+    let mut removed_copy_count = 0u64;
+    let mut first_removed_copy = None;
+    let mut removed_by_step = vec![0u64; operations.len()];
+    for (index, step) in operations.iter().enumerate() {
+        let step_index = u64::try_from(index)
+            .map_err(|_| TransformError::writer_state("step index overflow"))?;
+        let context = StepContext {
+            step_index,
+            transform_id: step.transform_id(),
+            op: step.op(),
+            seed,
+            limits,
+            record_count: current_stats.record_count,
+            empty_line_count: current_stats.empty_line_count,
+        };
+        let mut next_spool = TempSpool::create_limited(spool_dir, limits)?;
+        let before_hash = current_stats.stream_hash.clone();
+        let affected = step
+            .apply(&context, &spool, &mut next_spool)
+            .map_err(|error| wrap_step_error(error, &context))?;
+        let (next_stats, next_records) = scan_spool_records(&next_spool)?;
+        let next_map = spool_map(next_records);
+        let bit = record_bit(step_index);
+        for (key, next_meta) in &next_map {
+            if let Some(input_meta) = input_map.get(key) {
+                if let Some(entry) = key_state.get_mut(key) {
+                    if next_meta
+                        .lineage
+                        .last_application()
+                        .is_some_and(|app| app.step_index() == step_index)
+                    {
+                        entry.applied_steps_mask |= bit;
+                    }
+                    let payload_changed = next_meta.payload_hash != input_meta.payload_hash;
+                    let framing_changed = next_meta.slot_terminator != input_meta.slot_terminator;
+                    let reorder_moved =
+                        step.op() == "reorder_records" && next_meta.position != input_meta.position;
+                    if payload_changed {
+                        entry.payload_change_steps_mask |= bit;
+                        entry.observable_steps_mask |= bit;
+                    }
+                    if framing_changed {
+                        entry.framing_change_steps_mask |= bit;
+                        entry.observable_steps_mask |= bit;
+                    }
+                    if reorder_moved {
+                        entry.reorder_move_steps_mask |= bit;
+                        entry.observable_steps_mask |= bit;
+                    }
+                    entry.lineage = next_meta.lineage.clone();
+                    entry.final_position = next_meta.position;
+                    entry.final_slot_terminator = next_meta.slot_terminator;
+                    entry.final_state = next_meta.state;
+                    entry.final_payload_hash = next_meta.payload_hash.clone();
+                }
+            } else {
+                key_state.insert(
+                    *key,
+                    KeyTraceState {
+                        lineage: next_meta.lineage.clone(),
+                        original_position: None,
+                        applied_steps_mask: bit,
+                        observable_steps_mask: bit,
+                        payload_change_steps_mask: bit,
+                        framing_change_steps_mask: bit,
+                        reorder_move_steps_mask: 0,
+                        added_step: Some(step_index),
+                        final_position: next_meta.position,
+                        final_slot_terminator: next_meta.slot_terminator,
+                        final_state: next_meta.state,
+                        final_payload_hash: next_meta.payload_hash.clone(),
+                    },
+                );
+            }
+        }
+        for (key, input_meta) in &input_map {
+            if next_map.contains_key(key) {
+                continue;
+            }
+            let entry = key_state.get(key);
+            let removed = TraceRemoved {
+                source_record_index: input_meta.lineage.source_record_index(),
+                copy_ordinal: input_meta.lineage.copy_ordinal(),
+                source_line_number: input_meta.lineage.source_line_number(),
+                original_position: entry.and_then(|state| state.original_position),
+                step_index,
+                transform_id: step.transform_id().to_owned(),
+                op: step.op().to_owned(),
+            };
+            if let Some(count) = removed_by_step.get_mut(index) {
+                *count = count.saturating_add(1);
+            }
+            if removed.copy_ordinal == 0 {
+                removed_originals.push(removed);
+            } else {
+                removed_copy_count = removed_copy_count.saturating_add(1);
+                if first_removed_copy.is_none() {
+                    first_removed_copy = Some(removed);
+                }
+            }
+        }
+        summaries.push(StepSummary {
+            step_index,
+            transform_id: step.transform_id().to_owned(),
+            op: step.op().to_owned(),
+            affected_record_count: affected,
+            before_stream_hash: before_hash,
+            after_stream_hash: next_stats.stream_hash.clone(),
+            output_byte_count: next_stats.byte_count,
+            output_record_count: next_stats.record_count,
+            output_empty_line_count: next_stats.empty_line_count,
+        });
+        input_map = next_map;
+        spool = next_spool;
+        current_stats = next_stats;
+    }
+    validate_output_limits(&spool, limits)?;
+    let mut final_records = Vec::with_capacity(input_map.len());
+    for meta in input_map.values() {
+        let Some(state) = key_state.get(&record_key(meta)) else {
+            return Err(TransformError::writer_state(
+                "comparison trace lost record lineage",
+            ));
+        };
+        final_records.push(TraceRecord {
+            working_index: meta.position,
+            lineage: meta.lineage.clone(),
+            slot_terminator: meta.slot_terminator,
+            state: meta.state,
+            payload_hash: meta.payload_hash.clone(),
+            original_position: state.original_position,
+            applied_steps_mask: state.applied_steps_mask,
+            observable_steps_mask: state.observable_steps_mask,
+            payload_change_steps_mask: state.payload_change_steps_mask,
+            framing_change_steps_mask: state.framing_change_steps_mask,
+            reorder_move_steps_mask: state.reorder_move_steps_mask,
+            added_step: state.added_step,
+        });
+    }
+    final_records.sort_by_key(|record| record.working_index);
+    let mut writer = DerivedWriter::new(output, limits);
+    let mut reader = spool.reader()?;
+    let mut working_index = 0u64;
+    while let Some(frame) = reader.next_frame()? {
+        match frame {
+            WorkingFrame::EmptyLine(empty) => {
+                writer.write_empty_line(empty.terminator)?;
+            }
+            WorkingFrame::Record(record) => {
+                let location = WriteLocation::from_record(working_index, &record.record);
+                writer.write_record_located(
+                    record.record.payload(),
+                    record.slot_terminator,
+                    Some(&location),
+                )?;
+                working_index = working_index.checked_add(1).ok_or_else(|| {
+                    TransformError::output_limit(
+                        OutputLimitKind::MaxOutputRecords,
+                        limits.max_output_records,
+                        u64::MAX,
+                        Some(&location),
+                    )
+                })?;
+            }
+        }
+    }
+    let output_stats = writer.finish()?;
+    if output_stats != current_stats {
+        return Err(TransformError::writer_state(
+            "output writer statistics do not match the final transformed stream",
+        ));
+    }
+    Ok(ExperimentTrace {
+        report: PipelineReport {
+            initial,
+            steps: summaries,
+            output: output_stats,
+        },
+        final_records,
+        removed_originals,
+        removed_copy_count,
+        first_removed_copy,
+        removed_by_step,
+    })
+}
+
 #[derive(Debug)]
 struct OperationFailure {
     code: &'static str,

@@ -1,4 +1,7 @@
 use crate::experiment::{ExperimentRunReport, run_experiment};
+use crate::experiment_compare::{
+    ExperimentCompareFailureReport, ExperimentCompareReport, compare_experiment,
+};
 use crate::experiment_contract::{
     CANONICAL_JSON_CONTRACT, ExperimentDefinition, ExperimentDefinitionError,
     validate_experiment_file,
@@ -122,6 +125,21 @@ enum ExperimentCommand {
         /// Optional SQLite evidence store for source provenance verification (read-only)
         #[arg(long, value_name = "STORE")]
         store: Option<PathBuf>,
+
+        /// Output format
+        #[arg(long, value_enum, default_value_t = OutputFormat::Text)]
+        format: OutputFormat,
+    },
+
+    /// Compare verified original evidence with recomputed derived output (read-only, observational)
+    Compare {
+        /// Path to the SQLite evidence store (opened read-only)
+        #[arg(value_name = "STORE")]
+        store: PathBuf,
+
+        /// Path to the experiment manifest JSON file
+        #[arg(value_name = "MANIFEST")]
+        manifest: PathBuf,
 
         /// Output format
         #[arg(long, value_enum, default_value_t = OutputFormat::Text)]
@@ -452,6 +470,11 @@ fn run_experiment_command(
         ExperimentCommand::Validate { path, format } => {
             run_experiment_validate_command(stdout, stderr, &path, format)
         }
+        ExperimentCommand::Compare {
+            store,
+            manifest,
+            format,
+        } => run_experiment_compare_command(stdout, stderr, &store, &manifest, format),
         ExperimentCommand::Run {
             experiment,
             store,
@@ -670,6 +693,458 @@ fn sanitize_report_text(text: &str) -> String {
         rendered.push_str("...");
     }
     rendered
+}
+
+fn run_experiment_compare_command(
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+    store: &Path,
+    manifest: &Path,
+    format: OutputFormat,
+) -> u8 {
+    let (rendered, exit_code) = match compare_experiment(store, manifest) {
+        Ok(report) => (render_experiment_compare_report(format, &report), EXIT_OK),
+        Err(error) => {
+            let exit_code = error.exit_code();
+            let failure = error.to_failure_report();
+            (
+                render_experiment_compare_failure(format, &failure),
+                exit_code,
+            )
+        }
+    };
+    match rendered {
+        Ok(rendered) => write_rendered_output(stdout, stderr, exit_code, &rendered),
+        Err(error) => {
+            let _ = write_stdout_failure(stderr, &error);
+            EXIT_IO
+        }
+    }
+}
+
+fn attribution_text(attribution: &crate::experiment_compare::AttributionReport) -> String {
+    let format_step = |step: &Option<crate::experiment_compare::StepAttribution>| {
+        step.as_ref()
+            .map(|step| {
+                format!(
+                    "{}:{}:{}",
+                    step.step_index,
+                    sanitize_report_text(&step.transform_id),
+                    sanitize_report_text(&step.op)
+                )
+            })
+            .unwrap_or_else(|| "none".to_owned())
+    };
+    format!(
+        "status={} first_observed={} first_responsible={} last_affecting={} reason={}",
+        sanitize_report_text(&attribution.status),
+        format_step(&attribution.first_observed_divergence),
+        format_step(&attribution.first_responsible_transformation),
+        format_step(&attribution.last_affecting_transformation),
+        attribution
+            .reason
+            .as_deref()
+            .map(sanitize_report_text)
+            .unwrap_or_else(|| "none".to_owned())
+    )
+}
+
+fn render_experiment_compare_report(
+    format: OutputFormat,
+    report: &ExperimentCompareReport,
+) -> io::Result<String> {
+    use std::fmt::Write as _;
+
+    match format {
+        OutputFormat::Json => {
+            let mut rendered = serde_json::to_string(report).map_err(io::Error::other)?;
+            rendered.push('\n');
+            Ok(rendered)
+        }
+        OutputFormat::Text => {
+            let mut rendered = String::new();
+            writeln!(
+                &mut rendered,
+                "status: {}",
+                sanitize_report_text(&report.status)
+            )
+            .map_err(io::Error::other)?;
+            writeln!(&mut rendered, "verified: {}", report.verified).map_err(io::Error::other)?;
+            writeln!(
+                &mut rendered,
+                "verification_status: {}",
+                sanitize_report_text(&report.verification_status)
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                &mut rendered,
+                "scope: {}",
+                sanitize_report_text(&report.scope)
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                &mut rendered,
+                "verification_level: {}",
+                sanitize_report_text(&report.verification_level)
+            )
+            .map_err(io::Error::other)?;
+            for (label, value) in [
+                ("experiment_id", Some(report.experiment_id.as_str())),
+                ("definition_hash", Some(report.definition_hash.as_str())),
+                ("run_id", Some(report.run_id.as_str())),
+                ("manifest_hash", Some(report.manifest_hash.as_str())),
+                ("ingestion_id", Some(report.ingestion_id.as_str())),
+                ("ingestion_state", Some(report.ingestion_state.as_str())),
+                ("source_contract", report.source_contract.as_deref()),
+                ("full_source_hash", report.full_source_hash.as_deref()),
+                (
+                    "input_evidence_hash",
+                    Some(report.input_evidence_hash.as_str()),
+                ),
+                (
+                    "baseline_stream_hash",
+                    Some(report.baseline_stream_hash.as_str()),
+                ),
+                (
+                    "derived_stream_hash",
+                    Some(report.derived_stream_hash.as_str()),
+                ),
+            ] {
+                writeln!(
+                    &mut rendered,
+                    "{label}: {}",
+                    value.map(sanitize_report_text).as_deref().unwrap_or("none")
+                )
+                .map_err(io::Error::other)?;
+            }
+            for (label, value) in [
+                ("input_byte_count", report.input_byte_count),
+                ("input_record_count", report.input_record_count),
+                ("input_empty_line_count", report.input_empty_line_count),
+                ("output_byte_count", report.output_byte_count),
+                ("output_record_count", report.output_record_count),
+                ("output_empty_line_count", report.output_empty_line_count),
+                ("byte_difference_count", report.byte_difference_count),
+            ] {
+                writeln!(&mut rendered, "{label}: {value}").map_err(io::Error::other)?;
+            }
+            writeln!(&mut rendered, "byte_identical: {}", report.byte_identical)
+                .map_err(io::Error::other)?;
+            writeln!(&mut rendered, "framing:").map_err(io::Error::other)?;
+            writeln!(
+                &mut rendered,
+                "  baseline_empty_line_count: {}",
+                report.framing.baseline_empty_line_count
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                &mut rendered,
+                "  derived_empty_line_count: {}",
+                report.framing.derived_empty_line_count
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                &mut rendered,
+                "  empty_line_count_identical: {}",
+                report.framing.empty_line_count_identical
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                &mut rendered,
+                "  record_terminator_changes: {}",
+                report.framing.record_terminator_changes
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                &mut rendered,
+                "  framing_only_records: {}",
+                report.framing.framing_only_records
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                &mut rendered,
+                "  framing_identical: {}",
+                report.framing.framing_identical
+            )
+            .map_err(io::Error::other)?;
+            writeln!(&mut rendered, "first_difference:").map_err(io::Error::other)?;
+            if let Some(difference) = &report.first_difference {
+                writeln!(&mut rendered, "  offset: {}", difference.offset)
+                    .map_err(io::Error::other)?;
+                writeln!(
+                    &mut rendered,
+                    "  kind: {}",
+                    sanitize_report_text(&difference.kind)
+                )
+                .map_err(io::Error::other)?;
+                writeln!(
+                    &mut rendered,
+                    "  expected_byte: {}",
+                    difference
+                        .expected_byte
+                        .map(|byte| format!("0x{byte:02x}"))
+                        .unwrap_or_else(|| "none".to_owned())
+                )
+                .map_err(io::Error::other)?;
+                writeln!(
+                    &mut rendered,
+                    "  actual_byte: {}",
+                    difference
+                        .actual_byte
+                        .map(|byte| format!("0x{byte:02x}"))
+                        .unwrap_or_else(|| "none".to_owned())
+                )
+                .map_err(io::Error::other)?;
+                for (label, value) in [
+                    (
+                        "baseline_component",
+                        difference.baseline_component.as_deref(),
+                    ),
+                    ("derived_component", difference.derived_component.as_deref()),
+                ] {
+                    writeln!(
+                        &mut rendered,
+                        "  {label}: {}",
+                        value.map(sanitize_report_text).as_deref().unwrap_or("none")
+                    )
+                    .map_err(io::Error::other)?;
+                }
+                for (label, value) in [
+                    ("baseline_record_index", difference.baseline_record_index),
+                    ("derived_working_index", difference.derived_working_index),
+                    ("source_record_index", difference.source_record_index),
+                ] {
+                    writeln!(
+                        &mut rendered,
+                        "  {label}: {}",
+                        value
+                            .map(|value| value.to_string())
+                            .as_deref()
+                            .unwrap_or("none")
+                    )
+                    .map_err(io::Error::other)?;
+                }
+                writeln!(
+                    &mut rendered,
+                    "  attribution: {}",
+                    attribution_text(&difference.attribution)
+                )
+                .map_err(io::Error::other)?;
+            } else {
+                writeln!(&mut rendered, "  (none)").map_err(io::Error::other)?;
+            }
+            let records = &report.record_changes;
+            writeln!(&mut rendered, "record_changes:").map_err(io::Error::other)?;
+            for (label, value) in [
+                ("baseline_records", records.baseline_records),
+                ("derived_records", records.derived_records),
+                ("matched_originals", records.matched_originals),
+                ("unchanged", records.unchanged),
+                ("modified", records.modified),
+                ("framing_only", records.framing_only),
+                ("representation_only", records.representation_only),
+                ("removed", records.removed),
+                ("removed_copies", records.removed_copies),
+                ("duplicated", records.duplicated),
+                ("reordered", records.reordered),
+                ("new_without_provenance", records.new_without_provenance),
+                ("ambiguous", records.ambiguous),
+                ("moved_records", records.moved_records),
+                ("payload_changed_records", records.payload_changed_records),
+                ("framing_changed_records", records.framing_changed_records),
+                (
+                    "structural_changed_records",
+                    records.structural_changed_records,
+                ),
+            ] {
+                writeln!(&mut rendered, "  {label}: {value}").map_err(io::Error::other)?;
+            }
+            writeln!(
+                &mut rendered,
+                "record_change_details_truncated: {}",
+                report.record_change_details_truncated
+            )
+            .map_err(io::Error::other)?;
+            writeln!(&mut rendered, "record_change_details:").map_err(io::Error::other)?;
+            if report.record_change_details.is_empty() {
+                writeln!(&mut rendered, "  (none)").map_err(io::Error::other)?;
+            } else {
+                for detail in &report.record_change_details {
+                    writeln!(
+                        &mut rendered,
+                        "  - status={} source_record_index={} source_line_number={} copy_ordinal={} baseline_working_index={} derived_working_index={} baseline_terminator={} derived_terminator={} payload_bytes_equal={} json_structure_equal={} moved={} framing_changed={} duplicated={} removed={} new_without_provenance={} attribution=[{}]{}",
+                        sanitize_report_text(&detail.status),
+                        detail.source_record_index.map(|v| v.to_string()).as_deref().unwrap_or("none"),
+                        detail.source_line_number.map(|v| v.to_string()).as_deref().unwrap_or("none"),
+                        detail.copy_ordinal.map(|v| v.to_string()).as_deref().unwrap_or("none"),
+                        detail.baseline_working_index.map(|v| v.to_string()).as_deref().unwrap_or("none"),
+                        detail.derived_working_index.map(|v| v.to_string()).as_deref().unwrap_or("none"),
+                        detail.baseline_terminator.as_deref().map(sanitize_report_text).as_deref().unwrap_or("none"),
+                        detail.derived_terminator.as_deref().map(sanitize_report_text).as_deref().unwrap_or("none"),
+                        detail.payload_bytes_equal.map(|v| v.to_string()).as_deref().unwrap_or("none"),
+                        detail.json_structure_equal.map(|v| v.to_string()).as_deref().unwrap_or("none"),
+                        detail.moved,
+                        detail.framing_changed,
+                        detail.duplicated,
+                        detail.removed,
+                        detail.new_without_provenance,
+                        attribution_text(&detail.attribution),
+                        detail.note.as_deref().map(|note| format!(" note={}", sanitize_report_text(note))).unwrap_or_default(),
+                    )
+                    .map_err(io::Error::other)?;
+                }
+            }
+            let fields = &report.field_changes;
+            writeln!(&mut rendered, "field_changes:").map_err(io::Error::other)?;
+            for (label, value) in [
+                ("total", fields.total),
+                ("field_added", fields.field_added),
+                ("field_removed", fields.field_removed),
+                ("type_changed", fields.type_changed),
+                ("value_changed", fields.value_changed),
+                ("string_truncated", fields.string_truncated),
+                ("timestamp_shifted", fields.timestamp_shifted),
+            ] {
+                writeln!(&mut rendered, "  {label}: {value}").map_err(io::Error::other)?;
+            }
+            writeln!(
+                &mut rendered,
+                "field_change_details_truncated: {}",
+                report.field_change_details_truncated
+            )
+            .map_err(io::Error::other)?;
+            writeln!(&mut rendered, "field_change_details:").map_err(io::Error::other)?;
+            if report.field_change_details.is_empty() {
+                writeln!(&mut rendered, "  (none)").map_err(io::Error::other)?;
+            } else {
+                for detail in &report.field_change_details {
+                    writeln!(
+                        &mut rendered,
+                        "  - classification={} pointer={} pointer_truncated={} source_record_index={} source_line_number={} baseline_working_index={} derived_working_index={} baseline_type={} derived_type={} before_summary={} after_summary={} observed_as_rename={} attribution=[{}]",
+                        sanitize_report_text(&detail.classification),
+                        sanitize_report_text(&detail.pointer),
+                        detail.pointer_truncated,
+                        detail.source_record_index,
+                        detail.source_line_number,
+                        detail.baseline_working_index,
+                        detail.derived_working_index,
+                        detail.baseline_type.as_deref().map(sanitize_report_text).as_deref().unwrap_or("none"),
+                        detail.derived_type.as_deref().map(sanitize_report_text).as_deref().unwrap_or("none"),
+                        detail.before_summary.as_deref().map(sanitize_report_text).as_deref().unwrap_or("none"),
+                        detail.after_summary.as_deref().map(sanitize_report_text).as_deref().unwrap_or("none"),
+                        detail.observed_as_rename,
+                        attribution_text(&detail.attribution),
+                    )
+                    .map_err(io::Error::other)?;
+                }
+            }
+            writeln!(&mut rendered, "steps:").map_err(io::Error::other)?;
+            if report.steps.is_empty() {
+                writeln!(&mut rendered, "  (none)").map_err(io::Error::other)?;
+            } else {
+                for step in &report.steps {
+                    writeln!(
+                        &mut rendered,
+                        "  - step_index={} transform_id={} op={} affected_record_count={} changed_from_previous={} changed_from_baseline={} removed_records={} before_stream_hash={} after_stream_hash={} output_byte_count={} output_record_count={} output_empty_line_count={}",
+                        step.step_index,
+                        sanitize_report_text(&step.transform_id),
+                        sanitize_report_text(&step.op),
+                        step.affected_record_count,
+                        step.changed_from_previous,
+                        step.changed_from_baseline,
+                        step.removed_records,
+                        sanitize_report_text(&step.before_stream_hash),
+                        sanitize_report_text(&step.after_stream_hash),
+                        step.output_byte_count,
+                        step.output_record_count,
+                        step.output_empty_line_count,
+                    )
+                    .map_err(io::Error::other)?;
+                }
+            }
+            writeln!(
+                &mut rendered,
+                "provenance_changes_observed: {}",
+                report.provenance_changes_observed
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                &mut rendered,
+                "provenance_divergence_observed: {}",
+                report.provenance_divergence_observed
+            )
+            .map_err(io::Error::other)?;
+            writeln!(&mut rendered, "limitations:").map_err(io::Error::other)?;
+            for limitation in &report.limitations {
+                writeln!(&mut rendered, "  - {}", sanitize_report_text(limitation))
+                    .map_err(io::Error::other)?;
+            }
+            Ok(rendered)
+        }
+    }
+}
+
+fn render_experiment_compare_failure(
+    format: OutputFormat,
+    report: &ExperimentCompareFailureReport,
+) -> io::Result<String> {
+    use std::fmt::Write as _;
+
+    match format {
+        OutputFormat::Json => {
+            let mut rendered = serde_json::to_string(report).map_err(io::Error::other)?;
+            rendered.push('\n');
+            Ok(rendered)
+        }
+        OutputFormat::Text => {
+            let mut rendered = String::new();
+            writeln!(
+                &mut rendered,
+                "status: {}",
+                sanitize_report_text(&report.status)
+            )
+            .map_err(io::Error::other)?;
+            writeln!(&mut rendered, "verified: {}", report.verified).map_err(io::Error::other)?;
+            writeln!(
+                &mut rendered,
+                "scope: {}",
+                sanitize_report_text(&report.scope)
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                &mut rendered,
+                "error_code: {}",
+                sanitize_report_text(&report.error_code)
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                &mut rendered,
+                "error_message: {}",
+                sanitize_report_text(&report.error_message)
+            )
+            .map_err(io::Error::other)?;
+            writeln!(&mut rendered, "issues:").map_err(io::Error::other)?;
+            if report.issues.is_empty() {
+                writeln!(&mut rendered, "  (none)").map_err(io::Error::other)?;
+            } else {
+                for issue in &report.issues {
+                    writeln!(
+                        &mut rendered,
+                        "  - [{}] {}",
+                        sanitize_report_text(&issue.code),
+                        sanitize_report_text(&issue.message)
+                    )
+                    .map_err(io::Error::other)?;
+                }
+            }
+            writeln!(&mut rendered, "limitations:").map_err(io::Error::other)?;
+            for limitation in &report.limitations {
+                writeln!(&mut rendered, "  - {}", sanitize_report_text(limitation))
+                    .map_err(io::Error::other)?;
+            }
+            Ok(rendered)
+        }
+    }
 }
 
 fn run_experiment_run_command(

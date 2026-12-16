@@ -1,6 +1,6 @@
 # Phase 5 — Transformation Model and Deterministic Semantics
 
-**Status:** Phase 5.0.1 design decisions closed; Phase 5.1 implemented structural validation/canonical JSON; Phase 5.2 implemented the frame/record model, selectors, incremental derived writer, limits, spool-backed ordered engine and provenance/step-summary primitives; **Phase 5.3 implemented all nine v1 operation semantics as an in-crate transformation pipeline exposed through the library-only `execute_experiment_definition` API** (see [phase5-3-report.md](phase5-3-report.md)). `experiment run` CLI, SQLite/evidence integration, manifests, publication, independent verify and comparison remain unimplemented (Phases 5.4–5.6).
+**Status:** Phase 5.0.1 design decisions closed; Phase 5.1 implemented structural validation/canonical JSON; Phase 5.2 implemented the frame/record model, selectors, incremental derived writer, limits, spool-backed ordered engine and provenance/step-summary primitives; Phase 5.3 implemented all nine v1 operation semantics ([phase5-3-report.md](phase5-3-report.md)); **Phase 5.4 integrates the pipeline with read-only evidence, `aegis experiment run`, manifest generation and manifest-last publication** ([phase5-4-report.md](phase5-4-report.md)). Independent verify and comparison remain unimplemented (Phases 5.5–5.6).
 
 ## 1. Input model and frame preservation
 

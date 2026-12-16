@@ -1,6 +1,6 @@
 # Phase 5 — Provenance, Integrity and Independent Verification
 
-**Status:** Phase 5.0.1 design decisions closed; Phase 5.1 implemented definition canonicalization/hash/ID ([phase5-1-report.md](phase5-1-report.md)); Phase 5.2 implemented record lineage primitives, cumulative step hashes/summaries and spool engine ([phase5-2-report.md](phase5-2-report.md)); **Phase 5.3 implemented all nine operations, updating lineage/copy ordinals/last applications and step summaries through the library-only `execute_experiment_definition` pipeline** ([phase5-3-report.md](phase5-3-report.md)). Run-manifest persistence/publication, independent verification and first-divergence comparison remain unimplemented (Phases 5.4–5.6).
+**Status:** Phase 5.0.1 design decisions closed; Phase 5.1 implemented definition canonicalization/hash/ID ([phase5-1-report.md](phase5-1-report.md)); Phase 5.2 implemented record lineage primitives, cumulative step hashes/summaries and spool engine ([phase5-2-report.md](phase5-2-report.md)); Phase 5.3 implemented all nine operations and lineage updates ([phase5-3-report.md](phase5-3-report.md)); **Phase 5.4 implemented read-only evidence verification integration, canonical `aegis.experiment.manifest.v1` generation (including new manifest-hash/run-id domains) and manifest-last publication** ([phase5-4-report.md](phase5-4-report.md)). Independent verification and first-divergence comparison remain unimplemented (Phases 5.5–5.6).
 
 ## 1. Five non-conflated layers
 

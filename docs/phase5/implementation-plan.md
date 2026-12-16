@@ -1,6 +1,6 @@
 # Phase 5 — Implementation Plan (Phases 5.1–5.7)
 
-**Status:** Phase 5.0.1 architecture decisions approved and closed (2026-12-15). **Phase 5.1 completed** ([phase5-1-report.md](phase5-1-report.md)); **Phase 5.2 completed** engine/writer infrastructure ([phase5-2-report.md](phase5-2-report.md)); **Phase 5.3 completed** all nine deterministic operation primitives and library pipeline integration ([phase5-3-report.md](phase5-3-report.md)). `experiment run` CLI, SQLite evidence integration, manifests/publication, verify/compare and later phases remain unimplemented and gated. Each phase has explicit scope, non-goals, acceptance criteria, tests, security requirements, expected files, dependencies and exit criteria.
+**Status:** Phase 5.0.1 architecture decisions approved and closed (2026-12-15). **Phase 5.1 completed** ([phase5-1-report.md](phase5-1-report.md)); **Phase 5.2 completed** engine/writer infrastructure ([phase5-2-report.md](phase5-2-report.md)); **Phase 5.3 completed** all nine deterministic operation primitives and library pipeline integration ([phase5-3-report.md](phase5-3-report.md)); **Phase 5.4 completed** read-only evidence integration, `aegis experiment run`, canonical manifest generation and manifest-last publication ([phase5-4-report.md](phase5-4-report.md)). Independent verify/compare and later phases remain unimplemented and gated. Each phase has explicit scope, non-goals, acceptance criteria, tests, security requirements, expected files, dependencies and exit criteria.
 
 ## Global constraints (all phases)
 
@@ -61,11 +61,13 @@
 
 ## Phase 5.4 — Experiment execution, manifests and manifest-last publication
 
+**Status: completed** (see [phase5-4-report.md](phase5-4-report.md); `aegis experiment run <EXPERIMENT> --store <STORE> --output <OUTPUT> --manifest <MANIFEST>`, read-only evidence adapter, canonical manifest/hash/run ID, 0600 temp manifest-last publication and exit 31; 18 new tests, 331 total; no verify/compare).
+
 **Scope:** Implement read-only snapshot integration (reuse Phase 4 helpers/ReplaySource), input evidence verification/eligibility/hash/counts/level capture, ordered pipeline execution with per-step summaries, manifest body/full + canonical encoding + manifest hash/run ID, exclusive output/manifest temp creation, both-temp verification/sync, output-then-manifest no-replace publication, exit 31 incomplete-publication cleanup/report, `experiment run` CLI (requires `--output` and `--manifest`; no stdout transformed mode), optional status report text/JSON.
 
 **Non-goals:** No independent verify/compare yet (manifest creation only); no resumable runs; no SQLite writes/migrations; no stdout derived output; no changes to Phase 4 replay publication behavior.
 
-**Expected files:** `src/experiment_manifest.rs` (new), `src/experiment.rs` (run portion), `src/publication.rs` small adaptation/reuse for experiment error/exit mapping, `src/cli.rs` `experiment run`, `tests/experiment_run_api.rs`/`tests/cli_experiment_run.rs`, `docs/phase5/p5-4-report.md`.
+**Expected files (implemented):** `src/experiment_manifest.rs` (new), `src/experiment.rs` (run portion), `src/publication.rs` experiment publication helpers, `src/replay.rs` summary-exposing snapshot adapter, `src/hashing.rs` additive manifest/run domains, `src/validation.rs` exit constants 29–31, `src/cli.rs` `experiment run`, `tests/experiment_manifest.rs`, `tests/experiment_run_api.rs`/`tests/cli_experiment_run.rs`, `docs/phase5/phase5-4-report.md`.
 
 **Tests/acceptance:** P5-EVI-001..007, P5-PUB-001..008, P5-MAN-001/003 portions; source evidence verification/legacy/partial/corrupt/missing cases; store immutability/read-only/concurrent snapshot; publication failure injection (temp fail, manifest publish fail cleanup success/failure, crash-between-renames simulation, collision/symlink/permissions); manifest golden bytes/hash/run ID; no output/manifest on any pre-publish failure; no partial stdout; full gates.
 

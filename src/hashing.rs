@@ -21,6 +21,8 @@ const DOMAIN_EXPERIMENT_DEFINITION_HASH: &[u8] = b"aegis.experiment.definition-h
 const DOMAIN_EXPERIMENT_ID: &[u8] = b"aegis.experiment.id.v1\0";
 const DOMAIN_EXPERIMENT_SELECT: &[u8] = b"aegis.experiment.select.v1\0";
 const DOMAIN_EXPERIMENT_STREAM: &[u8] = b"aegis.experiment.stream.v1\0";
+const DOMAIN_EXPERIMENT_MANIFEST_HASH: &[u8] = b"aegis.experiment.manifest-hash.v1\0";
+const DOMAIN_EXPERIMENT_RUN_ID: &[u8] = b"aegis.experiment.run-id.v1\0";
 
 fn prefixed_hex(hash: &blake3::Hash) -> String {
     format!("blake3:{}", hash.to_hex())
@@ -234,6 +236,24 @@ pub fn experiment_stream_hash(bytes: &[u8]) -> String {
     let mut hasher = ExperimentStreamHasher::new();
     hasher.update(bytes);
     hasher.finalize()
+}
+
+/// Hash canonical experiment manifest body bytes (excluding manifest_hash/run_id).
+pub fn experiment_manifest_hash(canonical_body_bytes: &[u8]) -> String {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(DOMAIN_EXPERIMENT_MANIFEST_HASH);
+    hasher.update(canonical_body_bytes);
+    prefixed_hex(&hasher.finalize())
+}
+
+/// Deterministic run identifier derived from the full manifest hash string.
+pub fn experiment_run_id(manifest_hash_value: &str) -> String {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(DOMAIN_EXPERIMENT_RUN_ID);
+    update_length_prefixed(&mut hasher, manifest_hash_value.as_bytes());
+    let digest = hasher.finalize();
+    let hex = digest.to_hex();
+    format!("run_{}", &hex.as_str()[..32])
 }
 
 pub(crate) fn is_valid_blake3_hash(value: &str) -> bool {

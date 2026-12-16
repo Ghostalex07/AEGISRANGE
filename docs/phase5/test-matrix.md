@@ -1,6 +1,6 @@
 # Phase 5 — Test Matrix (Design)
 
-**Status:** Phase 5.0.1 design closed; **Phase 5.1 contract/validation tests implemented** (28 new, 271 total); **Phase 5.2 internal engine/writer/selector/spool infrastructure tests implemented** (12 module unit tests in `src/transform.rs` + 10 integration tests in `tests/transform_api.rs`); **Phase 5.3 all nine v1 operation semantics and composition tests implemented** (2 additional module unit tests + 18 integration tests in `tests/transform_operations.rs`; total **313 passing locally**). Run/manifests/publication/verify/compare and evidence-integration tests remain Phase 5.4+ work. Each implementation phase adds deterministic tests before production code (TDD).
+**Status:** Phase 5.0.1 design closed; **Phase 5.1 contract/validation tests implemented**; **Phase 5.2 engine/writer/selector/spool infrastructure tests implemented**; **Phase 5.3 all nine v1 operation semantics/composition tests implemented**; **Phase 5.4 read-only evidence integration, run CLI, manifest canonical vectors and manifest-last publication tests implemented** (18 new tests: 9 module unit + 9 integration across `tests/experiment_manifest.rs`, `tests/experiment_run_api.rs`, `tests/cli_experiment_run.rs`; total **331 passing locally**). Independent verify/compare tests remain Phase 5.5+ work. Each implementation phase adds deterministic tests before production code (TDD).
 
 ## 1. Test levels and tooling
 
@@ -100,6 +100,8 @@ Phase 5.2 implemented infrastructure test files: `src/transform.rs` unit tests (
 | P5-VER-004 | Verify/compare never mutate store/manifest/output; repeated runs/restarts/TZ/locale/CWD/path names | File bytes/hashes unchanged; identical reports; deterministic text/JSON | P0 |
 | P5-VER-005 | Manifest claims modern over legacy store and vice versa; tampered source level/source contract/full hash | Exit 30 `VERIFICATION_LEVEL_MISMATCH`/binding mismatch; legacy never upgraded | P0 |
 | P5-VER-006 | Store/evidence corruption during verify (orphan/metadata/checkpoint/corrupt/missing/partial/unmigrated) | Existing codes 13/14/15/22/23/21; no output published/mutated | P0 |
+
+**Phase 5.4 implementation note (2026-12-16):** `tests/experiment_manifest.rs` (2 tests) pins independent golden body/full bytes, 21/23 sorted fields, manifest hash/run ID and oversized-manifest rejection; `tests/experiment_run_api.rs` (4 tests) covers read-only store/reproducibility, modern complete/EOF in-progress/legacy manifest levels, legacy EOF rejection, invalid/transform/corrupt/partial/missing failures with no targets/temps, and foreign/symlink/alias target protection; `tests/cli_experiment_run.rs` (3 tests) covers exact CLI shape/help/usage, deterministic text/JSON reports with data minimization, read-only rerun, and error mapping 27/28/22/13/3. Module tests in `src/publication.rs` (5 new) cover 0600 temps, manifest-last ordering, exit 31 cleanup success/failure reporting, foreign/alias conflicts and crash-between-renames; `src/experiment.rs` adds exit-31 mapping test and `src/experiment_manifest.rs` adds oversized-manifest/canonical tests. P5-PUB-004/005 failure injection is exercised through the publication helper hook; P5-MAN-002/004/005 and P5-VER remain independent-verification work (Phase 5.5).
 
 ## 7. Comparison and first divergence (`P5-CMP`)
 

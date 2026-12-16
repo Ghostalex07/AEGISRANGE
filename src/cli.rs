@@ -1,3 +1,4 @@
+use crate::experiment::{ExperimentRunReport, run_experiment};
 use crate::experiment_contract::{
     CANONICAL_JSON_CONTRACT, ExperimentDefinition, ExperimentDefinitionError,
     validate_experiment_file,
@@ -79,7 +80,7 @@ enum Command {
         format: OutputFormat,
     },
 
-    /// Manage experimental evidence transformations (design/validation phase)
+    /// Validate or run experimental evidence transformations
     Experiment {
         #[command(subcommand)]
         command: ExperimentCommand,
@@ -101,6 +102,29 @@ enum ExperimentCommand {
         path: PathBuf,
 
         /// Output format
+        #[arg(long, value_enum, default_value_t = OutputFormat::Text)]
+        format: OutputFormat,
+    },
+
+    /// Run an experiment against read-only stored evidence and publish output plus manifest
+    Run {
+        /// Path to the experiment definition JSON file
+        #[arg(value_name = "EXPERIMENT")]
+        experiment: PathBuf,
+
+        /// Path to the SQLite evidence store (opened read-only)
+        #[arg(long, value_name = "STORE")]
+        store: PathBuf,
+
+        /// New derived JSONL output file (refuses existing targets)
+        #[arg(long, value_name = "OUTPUT")]
+        output: PathBuf,
+
+        /// New canonical experiment manifest file (refuses existing targets)
+        #[arg(long, value_name = "MANIFEST")]
+        manifest: PathBuf,
+
+        /// Output format for the run report
         #[arg(long, value_enum, default_value_t = OutputFormat::Text)]
         format: OutputFormat,
     },
@@ -405,6 +429,149 @@ fn run_experiment_command(
     match command {
         ExperimentCommand::Validate { path, format } => {
             run_experiment_validate_command(stdout, stderr, &path, format)
+        }
+        ExperimentCommand::Run {
+            experiment,
+            store,
+            output,
+            manifest,
+            format,
+        } => run_experiment_run_command(
+            stdout,
+            stderr,
+            &experiment,
+            &store,
+            &output,
+            &manifest,
+            format,
+        ),
+    }
+}
+
+fn run_experiment_run_command(
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+    experiment: &Path,
+    store: &Path,
+    output: &Path,
+    manifest: &Path,
+    format: OutputFormat,
+) -> u8 {
+    match run_experiment(experiment, store, output, manifest) {
+        Ok(report) => match render_experiment_run_report(format, &report) {
+            Ok(rendered) => write_rendered_output(stdout, stderr, EXIT_OK, &rendered),
+            Err(error) => {
+                let _ = write_stdout_failure(stderr, &error);
+                EXIT_IO
+            }
+        },
+        Err(error) => {
+            let exit_code = error.exit_code();
+            let _ = write_validation_error(stderr, error.code(), &error.to_string());
+            exit_code
+        }
+    }
+}
+
+fn render_experiment_run_report(
+    format: OutputFormat,
+    report: &ExperimentRunReport,
+) -> io::Result<String> {
+    use std::fmt::Write as _;
+
+    match format {
+        OutputFormat::Json => {
+            let mut rendered = serde_json::to_string(report).map_err(io::Error::other)?;
+            rendered.push('\n');
+            Ok(rendered)
+        }
+        OutputFormat::Text => {
+            let mut rendered = String::new();
+            writeln!(&mut rendered, "status: {}", report.status).map_err(io::Error::other)?;
+            writeln!(&mut rendered, "experiment_id: {}", report.experiment_id)
+                .map_err(io::Error::other)?;
+            writeln!(&mut rendered, "definition_hash: {}", report.definition_hash)
+                .map_err(io::Error::other)?;
+            writeln!(&mut rendered, "run_id: {}", report.run_id).map_err(io::Error::other)?;
+            writeln!(&mut rendered, "manifest_hash: {}", report.manifest_hash)
+                .map_err(io::Error::other)?;
+            writeln!(&mut rendered, "ingestion_id: {}", report.ingestion_id)
+                .map_err(io::Error::other)?;
+            writeln!(&mut rendered, "ingestion_state: {}", report.ingestion_state)
+                .map_err(io::Error::other)?;
+            writeln!(
+                &mut rendered,
+                "verification_level: {}",
+                report.verification_level
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                &mut rendered,
+                "source_contract: {}",
+                report.source_contract.as_deref().unwrap_or("none")
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                &mut rendered,
+                "full_source_hash: {}",
+                report.full_source_hash.as_deref().unwrap_or("none")
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                &mut rendered,
+                "input_evidence_hash: {}",
+                report.input_evidence_hash
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                &mut rendered,
+                "input_byte_count: {}",
+                report.input_byte_count
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                &mut rendered,
+                "input_record_count: {}",
+                report.input_record_count
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                &mut rendered,
+                "input_empty_line_count: {}",
+                report.input_empty_line_count
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                &mut rendered,
+                "output_stream_hash: {}",
+                report.output_stream_hash
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                &mut rendered,
+                "output_byte_count: {}",
+                report.output_byte_count
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                &mut rendered,
+                "output_record_count: {}",
+                report.output_record_count
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                &mut rendered,
+                "output_empty_line_count: {}",
+                report.output_empty_line_count
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                &mut rendered,
+                "transformation_count: {}",
+                report.transformation_count
+            )
+            .map_err(io::Error::other)?;
+            Ok(rendered)
         }
     }
 }

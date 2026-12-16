@@ -710,21 +710,32 @@ pub struct ReplaySource {
 
 impl ReplaySource {
     pub fn open(store_path: &Path, ingestion_id: &str) -> Result<Self, Phase4Error> {
+        Self::open_with_summary(store_path, ingestion_id).map(|(source, _, _)| source)
+    }
+
+    pub(crate) fn open_with_summary(
+        store_path: &Path,
+        ingestion_id: &str,
+    ) -> Result<(Self, crate::reconstruct::EvidenceSummary, String), Phase4Error> {
         let conn = open_read_only_connection(store_path)?;
         conn.execute_batch("BEGIN DEFERRED")
             .map_err(|error| db_query_error("cannot start replay source snapshot", error))?;
-        if let Err(error) =
-            verify_evidence_connection(&conn, ingestion_id, validate_frame_semantics)
-        {
-            let _ = conn.execute_batch("ROLLBACK");
-            return Err(error);
+        match verify_evidence_connection(&conn, ingestion_id, validate_frame_semantics) {
+            Ok((summary, input_evidence_hash)) => Ok((
+                Self {
+                    conn,
+                    ingestion_id: ingestion_id.to_owned(),
+                    cursor: 0,
+                    done: false,
+                },
+                summary,
+                input_evidence_hash,
+            )),
+            Err(error) => {
+                let _ = conn.execute_batch("ROLLBACK");
+                Err(error)
+            }
         }
-        Ok(Self {
-            conn,
-            ingestion_id: ingestion_id.to_owned(),
-            cursor: 0,
-            done: false,
-        })
     }
 
     fn next_inner(&mut self) -> Result<Option<ReplayRecord>, Phase4Error> {

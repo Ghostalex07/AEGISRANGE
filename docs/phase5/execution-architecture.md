@@ -1,6 +1,6 @@
 # Phase 5 — Execution Architecture
 
-**Status:** Phase 5.0 design; Phase 5.1 implemented `src/experiment_contract.rs` and `aegis experiment validate`; Phase 5.2 implemented engine/writer infrastructure in `src/transform.rs` ([phase5-2-report.md](phase5-2-report.md)); **Phase 5.3 implemented all nine v1 operation semantics through the library-only `execute_experiment_definition` pipeline** ([phase5-3-report.md](phase5-3-report.md)). No `experiment run` CLI, SQLite/evidence snapshot integration, manifests/publication, verification or comparison is implemented. Normative behavior is in `experiment-contract.md`, `transformation-model.md` and `provenance-and-integrity.md`.
+**Status:** Phase 5.0 design; Phase 5.1 implemented `src/experiment_contract.rs` and `aegis experiment validate`; Phase 5.2 implemented engine/writer infrastructure in `src/transform.rs` ([phase5-2-report.md](phase5-2-report.md)); Phase 5.3 implemented all nine v1 operation semantics through `execute_experiment_definition` ([phase5-3-report.md](phase5-3-report.md)); **Phase 5.4 implemented read-only evidence integration, `aegis experiment run`, canonical manifest creation and manifest-last publication** ([phase5-4-report.md](phase5-4-report.md)). Independent `verify` and `compare` remain unimplemented (Phases 5.5–5.6). Normative behavior is in `experiment-contract.md`, `transformation-model.md` and `provenance-and-integrity.md`.
 
 ## 1. Recommended model: stateless experiment artifacts over read-only evidence
 
@@ -23,17 +23,17 @@ existing SQLite evidence (read-only snapshot)
 - `experiment run`, `verify`, `compare` and `validate` never write SQLite. `run` writes only new derived output/manifest files through the publication protocol; `verify`/`compare` are read-only.
 - This is Option A (stateless) in `report.md` §14; Option C (hybrid SQLite metadata + external outputs) is deferred until a concrete history/query requirement justifies an explicit schema migration and ADR.
 
-## 2. Future module layout (P5.1+) and existing reuse
+## 2. Module layout (P5.1+) and existing reuse
 
-Proposed additive modules; no generic plugin framework:
+Additive modules; no generic plugin framework:
 
 | Module | Responsibility |
 |---|---|
 | `src/experiment_contract.rs` | `aegis.experiment/v0.2` schema/types, strict bounded parsing, static validation, canonical JSON encoder, `definition_hash`/`experiment_id` |
 | `src/transform.rs` | **Phase 5.2 implemented:** input/working frame/record model, deterministic selectors, incremental `DerivedWriter`/limits, spool-backed internal ordered engine, step summaries/provenance primitives, shared canonical JSON use. **Phase 5.3 implemented:** all nine operation semantics, strict JSON Pointer mutation, structural frame-slot operations, timestamp integer parsing/arithmetic and library-only `execute_experiment_definition`. **Still future (P5.4):** `experiment run` CLI/store integration/manifests/publication |
-| `src/experiment_manifest.rs` | `aegis.experiment.manifest.v1` body/full types, canonical codec, strict bounded parser, manifest hash/run ID, embedded definition verification |
-| `src/experiment.rs` | `experiment validate/run/verify/compare` orchestration, read-only snapshot reuse, recomputation and structured reports |
-| `src/publication.rs` (small reuse) | Existing exclusive temp/no-replace/manifest-last pair primitives adapted with generic error/exit mapping or callbacks; no new publication protocol |
+| `src/experiment_manifest.rs` | **Phase 5.4 implemented:** `aegis.experiment.manifest.v1` body/full types, canonical codec (21-field body/23-field full manifest), manifest hash/run ID using new domains and 262 144-byte cap. **Future P5.5:** strict bounded verification parser/semantic diagnostics. |
+| `src/experiment.rs` | **Phase 5.4 implemented:** `run_experiment`, `execute_experiment_definition_to_writer`, read-only `ReplaySource` evidence adapter, `ExperimentRunReport`, typed run errors and manifest construction; legacy/DTO types preserved. **Future P5.5/P5.6:** verify/compare orchestration/reports. |
+| `src/publication.rs` | **Phase 5.4 implemented:** experiment-specific `ExperimentAtomicNewFile` pair (0600 exclusive temps, no-replace rename, manifest-last publication, exit 31 cleanup reporting and target conflicts against definition/store/targets) alongside unchanged Phase 4 replay publication primitives. |
 | `src/hashing.rs` (extend) | Add only Phase 5 versioned domains/functions listed in `provenance-and-integrity.md`; existing `aegis.raw.*`/`aegis.replay.*` bytes unchanged |
 | `src/cli.rs` (extend) | Add `experiment {validate,run,verify,compare}` subcommands, output/error/exit policy; existing commands unchanged |
 | `src/validation.rs` (extend) | Add exit constants 27–31 only; preserve existing 0, 2–26; no renumbering |
@@ -111,12 +111,12 @@ The engine must keep memory bounded: at most one record payload (+ fixed buffers
 
 ```console
 aegis experiment validate <EXPERIMENT.json> [--format text|json]
-aegis experiment run <STORE> <EXPERIMENT.json> --output <FILE> --manifest <FILE> [--format text|json]
+aegis experiment run <EXPERIMENT.json> --store <STORE> --output <FILE> --manifest <FILE> [--format text|json]
 aegis experiment verify <STORE> <MANIFEST.json> [--output <FILE>] [--format text|json]
 aegis experiment compare <STORE> <MANIFEST.json> [--format text|json]
 ```
 
-Only `experiment validate` CLI is implemented in Phase 5.1 (`aegis.experiment/v0.2` strict definition validation; see [phase5-1-report.md](phase5-1-report.md)); Phase 5.3 adds a library-only operation pipeline (`execute_experiment_definition`), while `run`, `verify` and `compare` CLI commands remain future proposals. `inspect` is not a separate v1 command: `verify --format json` exposes the verified definition, step/hash summary and binding; `compare --format json` exposes differences. This avoids a command that would display untrusted manifest metadata without verification.
+`experiment validate` CLI was implemented in Phase 5.1; Phase 5.3 added the operation pipeline; **Phase 5.4 implements `experiment run <EXPERIMENT.json> --store <STORE> --output <FILE> --manifest <FILE> [--format text|json]`** (explicit `--store` flag and no transformed stdout). `verify` and `compare` CLI commands remain future proposals (Phases 5.5–5.6). `inspect` is not a separate v1 command: `verify --format json` exposes the verified definition, step/hash summary and binding; `compare --format json` exposes differences. This avoids a command that would display untrusted manifest metadata without verification.
 - Reasons for adjustments to the suggested command shapes: file-based manifest verification avoids requiring a SQLite experiment catalog; `verify` takes a manifest path instead of an experiment ID because IDs are content-derived and manifests are portable; `run` requires output+manifest files to avoid partial stdout and make provenance mandatory.
 - Error output follows existing CLI convention: deterministic typed issue codes/messages; stdout only for reports/status as controlled by format; BrokenPipe on success preserves exit code; stdout write failures exit 3; stderr failure never masks exit code. No ANSI/color/locale-dependent output.
 

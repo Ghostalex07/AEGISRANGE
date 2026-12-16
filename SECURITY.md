@@ -26,12 +26,16 @@ Repository: https://github.com/Ghostalex07/AEGISRANGE/security/advisories/new
 - **AUDIT3-008 / source immutability:** Phase 3.2 prevents silent version mixing on resume/completion using `full_source_hash` and metadata checks, but it is **not** an OS snapshot or lease. Concurrent modification can cause an explicit failure; it is not prevented at the filesystem level. Legacy in-progress ingestions without source identity are non-resumable.
 - **Legacy migration:** `store verify`/`inspect`/`init` never migrate legacy stores; they return `STORE_MIGRATION_REQUIRED` (exit 21) without writing (including read-only files). Migration requires explicit `store migrate`, which validates the core schema before DDL and uses one additive transaction. Legacy complete evidence remains internally verifiable but does not carry retroactive source-identity proof; legacy in-progress ingestions are non-resumable.
 - **At rest:** SQLite and WAL files are plaintext; rely on OS permissions and full-disk encryption as appropriate.
+- **Phase 5.4 experiment run/publication:** `experiment run` opens SQLite read-only, verifies evidence before publishing and never modifies original evidence; output and manifest targets must be new distinct paths (not symlinks/existing files/store/definition/SQLite sidecar aliases). Temporary output/manifest/spool files are exclusive hidden files (`0600` on Unix) with best-effort cleanup; spools derived telemetry and crash residue may contain plaintext. Publication is manifest-last, not two-file atomic: crash/failure between renames can leave uncommitted output/temp/spool residue; incomplete-publication returns exit 31 and reports any uncommitted output path if cleanup fails. Manifests embed the canonical experiment definition (including title/literals) and are written `0600`; treat them as potentially sensitive. Unkeyed BLAKE3 manifest/stream hashes and embedded definitions are consistency/integrity mechanisms, not signatures or authenticity proof; operator-trusted parent directories/TOCTOU remain outside the model. A non-BrokenPipe stdout failure while writing the optional run status report occurs after targets may already be committed and returns exit 3 per CLI policy; inspect targets before retrying.
 - **Path limits:** hardlinks and mounts inside a trusted dataset root are outside the path confinement model.
 - **Tooling:** `cargo-audit`, `cargo-deny`, `gitleaks` and `trivy` were not installed in the local development environment and have not been run here; CI runs the core Rust checks but not external security scanners yet.
 - **Robustness:** no fuzzing, formal verification, coverage percentage or production stress benchmark is claimed.
 
 ## Security-relevant documentation
 
+- [Phase 5 security review](docs/phase5/security-review.md)
+- [Phase 5.4 run/publication report](docs/phase5/phase5-4-report.md)
+- [Phase 4 audit remediation](docs/phase4/p4-1-1-report.md)
 - [Independent audit and resolutions](docs/audits/PHASE3-INDEPENDENT-AUDIT.md)
 - [Phase 3.2.1 security review](docs/phase3-2-1/security-review.md)
 - [Phase 3.2 security review](docs/phase3-2/security-review.md)

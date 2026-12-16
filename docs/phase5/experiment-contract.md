@@ -1,6 +1,6 @@
 # Phase 5 — Experiment Contract (`aegis.experiment/v0.2`)
 
-**Status:** Phase 5.0.1 design decisions closed; Phase 5.1 implemented the definition contract, strict validation, deterministic canonicalization/hash/ID and `aegis experiment validate` ([phase5-1-report.md](phase5-1-report.md)); Phase 5.2 exposed the shared strict exact-number codec and engine/writer infrastructure ([phase5-2-report.md](phase5-2-report.md)); **Phase 5.3 implemented all nine v1 operation semantics and public library pipeline `execute_experiment_definition` without a CLI/run/store/manifest layer** ([phase5-3-report.md](phase5-3-report.md)). The normative rules below remain `aegis.experiment/v0.2`-compatible; `experiment run` CLI/manifests/verification remain unimplemented.
+**Status:** Phase 5.0.1 design decisions closed; Phase 5.1 implemented the definition contract/validator and `aegis experiment validate` ([phase5-1-report.md](phase5-1-report.md)); Phase 5.2 implemented engine/writer infrastructure ([phase5-2-report.md](phase5-2-report.md)); Phase 5.3 implemented all nine v1 operation semantics ([phase5-3-report.md](phase5-3-report.md)); **Phase 5.4 implements read-only evidence integration, `aegis experiment run`, canonical `aegis.experiment.manifest.v1` generation and manifest-last publication** ([phase5-4-report.md](phase5-4-report.md)). Independent verification/comparison remain unimplemented (Phases 5.5–5.6). The normative rules below remain `aegis.experiment/v0.2`-compatible.
 
 ## 1. Decision summary
 

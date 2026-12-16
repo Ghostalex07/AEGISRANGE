@@ -115,6 +115,12 @@ pub enum TransformError {
     },
     #[error("writer state error: {message}")]
     WriterState { message: String },
+    #[error("evidence stream error: {message}")]
+    Evidence {
+        code: &'static str,
+        exit_code: u8,
+        message: Box<str>,
+    },
 }
 
 impl TransformError {
@@ -127,12 +133,14 @@ impl TransformError {
             Self::OutputLimit { .. } => CODE_OUTPUT_LIMIT,
             Self::Operation { code, .. } => code,
             Self::WriterState { .. } => CODE_WRITER_STATE,
+            Self::Evidence { code, .. } => code,
         }
     }
 
     pub fn exit_code(&self) -> u8 {
         match self {
             Self::Write { .. } | Self::SpoolIo { .. } => EXIT_IO,
+            Self::Evidence { exit_code, .. } => *exit_code,
             Self::Selector { .. }
             | Self::Frame { .. }
             | Self::OutputLimit { .. }

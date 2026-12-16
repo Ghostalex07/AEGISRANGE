@@ -1,6 +1,6 @@
 # Phase 5 — Implementation Plan (Phases 5.1–5.7)
 
-**Status:** Phase 5.0.1 architecture decisions approved and closed (2026-12-15). **Phase 5.1 completed** ([phase5-1-report.md](phase5-1-report.md)); **Phase 5.2 completed** engine/writer infrastructure ([phase5-2-report.md](phase5-2-report.md)); **Phase 5.3 completed** all nine deterministic operation primitives and library pipeline integration ([phase5-3-report.md](phase5-3-report.md)); **Phase 5.4 completed** read-only evidence integration, `aegis experiment run`, canonical manifest generation and manifest-last publication ([phase5-4-report.md](phase5-4-report.md)). Independent verify/compare and later phases remain unimplemented and gated. Each phase has explicit scope, non-goals, acceptance criteria, tests, security requirements, expected files, dependencies and exit criteria.
+**Status:** Phase 5.0.1 architecture decisions approved and closed (2026-12-15). **Phase 5.1 completed** ([phase5-1-report.md](phase5-1-report.md)); **Phase 5.2 completed** engine/writer infrastructure ([phase5-2-report.md](phase5-2-report.md)); **Phase 5.3 completed** all nine deterministic operation primitives ([phase5-3-report.md](phase5-3-report.md)); **Phase 5.4 completed** read-only evidence integration, `aegis experiment run`, manifests and publication ([phase5-4-report.md](phase5-4-report.md)); **Phase 5.5 completed** independent `aegis experiment verify` ([phase5-5-report.md](phase5-5-report.md)). Comparison and later phases remain unimplemented and gated. Each phase has explicit scope, non-goals, acceptance criteria, tests, security requirements, expected files, dependencies and exit criteria.
 
 ## Global constraints (all phases)
 
@@ -77,11 +77,13 @@
 
 ## Phase 5.5 — Provenance verification and `experiment verify`
 
+**Status: completed** (see [phase5-5-report.md](phase5-5-report.md); `aegis experiment verify <MANIFEST> --output <OUTPUT> [--store <STORE>] [--format text|json]`, bounded strict manifest parser, independent hash/ID recomputation, streaming output verification, read-only store provenance/reexecution and structured reports; 14 new tests, 345 total; no compare).
+
 **Scope:** Strict bounded manifest parser/schema/embedded-definition validation, recomputed definition/experiment/manifest/run hashes/IDs, store evidence/level/input binding verification, deterministic re-execution step verification, optional external output streaming comparator (first differing offset/length/hash/bytes), fixed mismatch ordering, structured text/JSON verify reports, exit 29/30; read-only/nonmutation guarantees.
 
 **Non-goals:** No compare report yet; no manifest creation/modification; no trust in manifest values; no repair; no external signatures/authenticity.
 
-**Expected files:** `src/experiment_manifest.rs` verification parser utilities, `src/experiment.rs` verify/report portion, `src/cli.rs` `experiment verify`, `tests/experiment_verify_api.rs`/`tests/cli_experiment_verify.rs`, `docs/phase5/p5-5-report.md`.
+**Expected files (implemented):** `src/experiment_verify.rs` parser/verifier/report/streaming output scanner, `src/cli.rs` `experiment verify`, `src/lib.rs` module export, `tests/experiment_verify.rs` (11 API/golden/adversarial tests), `tests/cli_experiment_verify.rs` (3 CLI tests), `docs/phase5/phase5-5-report.md`.
 
 **Tests/acceptance:** P5-MAN-001..005, P5-VER-001..006 all P0/P1; bounded manifest exact/over cap/sparse/non-regular; semantic pretty/reordered accepted with diagnostic; tampering each hash/id/step/field/level/source/output; altered/truncated/extended/large output first differing offsets; legacy/modern mismatch; corrupt/missing/ineligible/unmigrated store errors; verify/compare read-only bytes unchanged; deterministic text/JSON; full gates.
 

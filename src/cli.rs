@@ -3,6 +3,7 @@ use crate::experiment_contract::{
     CANONICAL_JSON_CONTRACT, ExperimentDefinition, ExperimentDefinitionError,
     validate_experiment_file,
 };
+use crate::experiment_verify::{ExperimentVerifyReport, verify_experiment};
 use crate::hashing::STORE_SCHEMA_VERSION;
 use crate::ingest::{IngestIssue, IngestReport, IngestStatus, ingest_reader};
 use crate::jsonl::{
@@ -16,7 +17,9 @@ use crate::safe_path::DatasetRoot;
 use crate::store::{
     CheckpointView, Store, StoreError, StoreIngestOutcome, StoreInspection, VerifyReport,
 };
-use crate::validation::{EXIT_IO, EXIT_OK, MAX_DOCUMENT_BYTES, validate_file};
+use crate::validation::{
+    EXIT_EXPERIMENT_VERIFICATION_FAILED, EXIT_IO, EXIT_OK, MAX_DOCUMENT_BYTES, validate_file,
+};
 use clap::{Parser, Subcommand, ValueEnum};
 use serde::Serialize;
 use std::ffi::OsString;
@@ -100,6 +103,25 @@ enum ExperimentCommand {
         /// Path to the experiment definition JSON file
         #[arg(value_name = "EXPERIMENT")]
         path: PathBuf,
+
+        /// Output format
+        #[arg(long, value_enum, default_value_t = OutputFormat::Text)]
+        format: OutputFormat,
+    },
+
+    /// Independently verify an experiment manifest and derived output (read-only)
+    Verify {
+        /// Path to the experiment manifest JSON file
+        #[arg(value_name = "MANIFEST")]
+        manifest: PathBuf,
+
+        /// Path to the derived JSONL output file
+        #[arg(long, value_name = "OUTPUT")]
+        output: PathBuf,
+
+        /// Optional SQLite evidence store for source provenance verification (read-only)
+        #[arg(long, value_name = "STORE")]
+        store: Option<PathBuf>,
 
         /// Output format
         #[arg(long, value_enum, default_value_t = OutputFormat::Text)]
@@ -445,7 +467,209 @@ fn run_experiment_command(
             &manifest,
             format,
         ),
+        ExperimentCommand::Verify {
+            manifest,
+            output,
+            store,
+            format,
+        } => run_experiment_verify_command(
+            stdout,
+            stderr,
+            &manifest,
+            &output,
+            store.as_deref(),
+            format,
+        ),
     }
+}
+
+fn run_experiment_verify_command(
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+    manifest: &Path,
+    output: &Path,
+    store: Option<&Path>,
+    format: OutputFormat,
+) -> u8 {
+    let (report, exit_code) = match verify_experiment(manifest, output, store) {
+        Ok(report) => {
+            let exit_code = if report.verified {
+                EXIT_OK
+            } else {
+                EXIT_EXPERIMENT_VERIFICATION_FAILED
+            };
+            (report, exit_code)
+        }
+        Err(error) => {
+            let exit_code = error.exit_code();
+            let report = error.to_report(store.is_some());
+            (report, exit_code)
+        }
+    };
+    match render_experiment_verify_report(format, &report) {
+        Ok(rendered) => write_rendered_output(stdout, stderr, exit_code, &rendered),
+        Err(error) => {
+            let _ = write_stdout_failure(stderr, &error);
+            EXIT_IO
+        }
+    }
+}
+
+fn render_experiment_verify_report(
+    format: OutputFormat,
+    report: &ExperimentVerifyReport,
+) -> io::Result<String> {
+    use std::fmt::Write as _;
+
+    match format {
+        OutputFormat::Json => {
+            let mut rendered = serde_json::to_string(report).map_err(io::Error::other)?;
+            rendered.push('\n');
+            Ok(rendered)
+        }
+        OutputFormat::Text => {
+            let mut rendered = String::new();
+            writeln!(&mut rendered, "status: {}", report.status).map_err(io::Error::other)?;
+            writeln!(&mut rendered, "verified: {}", report.verified).map_err(io::Error::other)?;
+            writeln!(&mut rendered, "scope: {}", report.scope).map_err(io::Error::other)?;
+            writeln!(
+                &mut rendered,
+                "canonical_format: {}",
+                report
+                    .canonical_format
+                    .map(|value| value.to_string())
+                    .as_deref()
+                    .unwrap_or("unknown")
+            )
+            .map_err(io::Error::other)?;
+            for (label, value) in [
+                ("experiment_id", report.experiment_id.as_deref()),
+                ("definition_hash", report.definition_hash.as_deref()),
+                ("run_id", report.run_id.as_deref()),
+                ("manifest_hash", report.manifest_hash.as_deref()),
+                ("ingestion_id", report.ingestion_id.as_deref()),
+                ("ingestion_state", report.ingestion_state.as_deref()),
+                ("verification_level", report.verification_level.as_deref()),
+                ("source_contract", report.source_contract.as_deref()),
+                ("full_source_hash", report.full_source_hash.as_deref()),
+                ("input_evidence_hash", report.input_evidence_hash.as_deref()),
+                ("output_stream_hash", report.output_stream_hash.as_deref()),
+                (
+                    "actual_output_stream_hash",
+                    report.actual_output_stream_hash.as_deref(),
+                ),
+                ("output_status", report.output_status.as_deref()),
+            ] {
+                writeln!(&mut rendered, "{label}: {}", value.unwrap_or("none"))
+                    .map_err(io::Error::other)?;
+            }
+            for (label, value) in [
+                ("input_byte_count", report.input_byte_count),
+                ("input_record_count", report.input_record_count),
+                ("input_empty_line_count", report.input_empty_line_count),
+                ("output_byte_count", report.output_byte_count),
+                ("output_record_count", report.output_record_count),
+                ("output_empty_line_count", report.output_empty_line_count),
+                ("actual_output_byte_count", report.actual_output_byte_count),
+                (
+                    "actual_output_record_count",
+                    report.actual_output_record_count,
+                ),
+                (
+                    "actual_output_empty_line_count",
+                    report.actual_output_empty_line_count,
+                ),
+            ] {
+                writeln!(
+                    &mut rendered,
+                    "{label}: {}",
+                    value
+                        .map(|value| value.to_string())
+                        .as_deref()
+                        .unwrap_or("none")
+                )
+                .map_err(io::Error::other)?;
+            }
+            if let Some(offset) = report.output_first_difference_offset {
+                writeln!(&mut rendered, "output_first_difference_offset: {offset}")
+                    .map_err(io::Error::other)?;
+            }
+            writeln!(
+                &mut rendered,
+                "output_expected_byte: {}",
+                report
+                    .output_expected_byte
+                    .map(|byte| format!("0x{byte:02x}"))
+                    .as_deref()
+                    .unwrap_or("none")
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                &mut rendered,
+                "output_actual_byte: {}",
+                report
+                    .output_actual_byte
+                    .map(|byte| format!("0x{byte:02x}"))
+                    .as_deref()
+                    .unwrap_or("none")
+            )
+            .map_err(io::Error::other)?;
+            for (label, value) in [
+                ("source_evidence_verified", report.source_evidence_verified),
+                ("steps_consistent", report.steps_consistent),
+                ("steps_verified", report.steps_verified),
+                ("reexecution_verified", report.reexecution_verified),
+                ("output_verified", report.output_verified),
+            ] {
+                writeln!(&mut rendered, "{label}: {value}").map_err(io::Error::other)?;
+            }
+            writeln!(&mut rendered, "issues:").map_err(io::Error::other)?;
+            if report.issues.is_empty() {
+                writeln!(&mut rendered, "  (none)").map_err(io::Error::other)?;
+            } else {
+                for issue in &report.issues {
+                    writeln!(
+                        &mut rendered,
+                        "  - [{}] {}",
+                        sanitize_report_text(&issue.code),
+                        sanitize_report_text(&issue.message)
+                    )
+                    .map_err(io::Error::other)?;
+                }
+            }
+            writeln!(&mut rendered, "limitations:").map_err(io::Error::other)?;
+            if report.limitations.is_empty() {
+                writeln!(&mut rendered, "  (none)").map_err(io::Error::other)?;
+            } else {
+                for limitation in &report.limitations {
+                    writeln!(&mut rendered, "  - {}", sanitize_report_text(limitation))
+                        .map_err(io::Error::other)?;
+                }
+            }
+            Ok(rendered)
+        }
+    }
+}
+
+fn sanitize_report_text(text: &str) -> String {
+    use std::fmt::Write as _;
+
+    let mut rendered = String::new();
+    for character in text.chars().take(512) {
+        match character {
+            '\n' => rendered.push_str("\\n"),
+            '\r' => rendered.push_str("\\r"),
+            '\t' => rendered.push_str("\\t"),
+            character if character.is_control() => {
+                let _ = write!(&mut rendered, "\\u{{{:x}}}", character as u32);
+            }
+            character => rendered.push(character),
+        }
+    }
+    if text.chars().count() > 512 {
+        rendered.push_str("...");
+    }
+    rendered
 }
 
 fn run_experiment_run_command(

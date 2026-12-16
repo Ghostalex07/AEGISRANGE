@@ -20,15 +20,17 @@ English is the primary language for current project documentation. Historical Ph
 - [Phase 5.1 Implementation Report](phase5/phase5-1-report.md) — experiment definition contract/validator and deterministic identity
 - [Phase 5.2 Implementation Report](phase5/phase5-2-report.md) — internal deterministic engine/derived writer/selector/spool infrastructure
 - [Phase 5.3 Implementation Report](phase5/phase5-3-report.md) — all nine v1 operation semantics and library-only pipeline
-- [Phase 5.4 Implementation Report](phase5/phase5-4-report.md) — read-only evidence run CLI, canonical manifest and manifest-last publication (no verify/compare yet)
+- [Phase 5.4 Implementation Report](phase5/phase5-4-report.md) — read-only evidence run CLI, canonical manifest and manifest-last publication
+- [Phase 5.5 Implementation Report](phase5/phase5-5-report.md) — independent `experiment verify` (strict parser, hash/ID recomputation, streaming output verification, optional read-only store provenance/reexecution; no compare yet)
 
-## Phase 5 design, validation, engine, operation primitives and run/publication (verify/compare not implemented)
+## Phase 5 design, validation, engine, operations, run/publication and verification (compare not implemented)
 
 - [Phase 5 Report](phase5/report.md) — architecture, taxonomy, provenance, comparison, security and roadmap
 - [Phase 5.1 Implementation Report](phase5/phase5-1-report.md) — `aegis experiment validate`, strict experiment definition contract, canonicalization/hash/ID
 - [Phase 5.2 Implementation Report](phase5/phase5-2-report.md) — internal frame/record model, selectors, incremental `DerivedWriter`, limits, spool-backed ordered engine, provenance/step summaries
 - [Phase 5.3 Implementation Report](phase5/phase5-3-report.md) — all nine v1 operations, JSON Pointer semantics, UTF-8 truncation, integer timestamp shifting, framing/provenance/limits/composition tests and `execute_experiment_definition`
-- [Phase 5.4 Implementation Report](phase5/phase5-4-report.md) — `aegis experiment run`, read-only evidence eligibility/snapshot, canonical manifest golden vectors/hash/run ID, 0600 manifest-last publication and exit 31 cleanup/reporting (no independent verify/compare yet)
+- [Phase 5.4 Implementation Report](phase5/phase5-4-report.md) — `aegis experiment run`, read-only evidence eligibility/snapshot, canonical manifest golden vectors/hash/run ID, 0600 manifest-last publication and exit 31 cleanup/reporting
+- [Phase 5.5 Implementation Report](phase5/phase5-5-report.md) — `aegis experiment verify`, bounded strict manifest parser/canonical diagnostic, independent hash/ID recomputation, streaming output/framing/JSON verification, read-only SQLite provenance/reexecution, structured reports and exit 29/30 mapping (no compare yet)
 - [Phase 5 Research](phase5/research.md)
 - [Problem Definition](phase5/problem-definition.md)
 - [Fault Taxonomy](phase5/fault-taxonomy.md)
@@ -103,7 +105,7 @@ All ADRs live in [docs/decisions/](decisions/):
 - [ADR-0020](decisions/0020-explicit-legacy-migration-and-verification-hardening.md) — Phase 3.2.1 explicit legacy migration and verification hardening
 - [ADR-0021](decisions/0021-reconstruction-and-deterministic-replay.md) — Phase 4 deterministic reconstruction and stateless replay (accepted, implemented)
 - [ADR-0022](decisions/0022-declarative-fault-experiment-contract.md) — Phase 5 declarative fault experiment contract and external derived artifacts (accepted for design Phase 5.0.1; Phase 5.1 validation implemented)
-- [ADR-0023](decisions/0023-experiment-provenance-verification-and-comparison.md) — Phase 5 provenance, independent verification and first-divergence comparison (proposed; run/manifest creation implemented Phase 5.4; independent verification/comparison pending Phases 5.5–5.6)
+- [ADR-0023](decisions/0023-experiment-provenance-verification-and-comparison.md) — Phase 5 provenance, independent verification and first-divergence comparison (proposed; run/manifest creation implemented Phase 5.4; independent verification implemented Phase 5.5; comparison pending Phase 5.6)
 
 ## Ingestion
 

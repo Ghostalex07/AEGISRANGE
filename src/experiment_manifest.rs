@@ -188,6 +188,11 @@ fn validate_body(body: &ExperimentManifestBody) -> Result<(), ExperimentManifest
                     "legacy manifest must have null source_contract and full_source_hash",
                 ));
             }
+            if body.ingestion_state == "in_progress_at_eof" {
+                return Err(invalid_body(
+                    "legacy manifest requires complete evidence, not in_progress_at_eof",
+                ));
+            }
         }
         _ => return Err(invalid_body("unsupported verification level")),
     }
@@ -507,6 +512,15 @@ mod tests {
         legacy.full_source_hash = None;
         assert!(matches!(
             legacy.canonical_bytes(),
+            Err(ExperimentManifestError::InvalidBody(_))
+        ));
+        let mut legacy_in_progress = body.clone();
+        legacy_in_progress.verification_level = "legacy_migrated_internal_only".to_owned();
+        legacy_in_progress.ingestion_state = "in_progress_at_eof".to_owned();
+        legacy_in_progress.source_contract = None;
+        legacy_in_progress.full_source_hash = None;
+        assert!(matches!(
+            legacy_in_progress.canonical_bytes(),
             Err(ExperimentManifestError::InvalidBody(_))
         ));
         let mut mismatched = body;

@@ -5,6 +5,7 @@ pub mod event;
 pub mod experiment;
 pub mod experiment_contract;
 pub mod experiment_manifest;
+pub mod experiment_verify;
 pub mod hashing;
 pub mod ingest;
 pub mod jsonl;

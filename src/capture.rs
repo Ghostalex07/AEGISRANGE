@@ -12,6 +12,17 @@ use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
+pub use crate::capture_pipeline::{
+    CAPTURE_DIAGNOSIS_REPORT_CONTRACT, CAPTURE_PIPELINE_BUNDLE_CONTRACT,
+    CAPTURE_PIPELINE_VALIDATION_REPORT_CONTRACT, CaptureBoundaryCounts, CaptureBoundaryObservation,
+    CaptureBoundaryReport, CaptureDiagnosisCounts, CaptureDiagnosisReport,
+    CaptureFirstObservations, CapturePipelineFinding, CapturePipelineRecordDetail,
+    CapturePipelineRecordStatusCounts, CapturePipelineValidationReport,
+    CaptureRestorationObservation, CaptureStageCounts, CaptureValidationOutcome,
+    MAX_PIPELINE_STAGES, diagnose_capture_bundle, validate_capture_bundle_any,
+    validate_pipeline_bundle,
+};
+
 pub const CAPTURE_BUNDLE_CONTRACT: &str = "aegis.capture.bundle/v1";
 pub const CAPTURE_CONTRACT_VERSION: &str = "aegis.capture.contract/v1";
 pub const CAPTURE_REPORT_CONTRACT: &str = "aegis.capture.report/v1";
@@ -55,19 +66,19 @@ pub enum CaptureError {
 }
 
 impl CaptureError {
-    fn io(message: impl Into<String>) -> Self {
+    pub(crate) fn io(message: impl Into<String>) -> Self {
         Self::Io {
             message: message.into(),
         }
     }
 
-    fn conflict(message: impl Into<String>) -> Self {
+    pub(crate) fn conflict(message: impl Into<String>) -> Self {
         Self::PathConflict {
             message: message.into(),
         }
     }
 
-    fn invalid(message: impl Into<String>) -> Self {
+    pub(crate) fn invalid(message: impl Into<String>) -> Self {
         Self::BundleInvalid {
             message: message.into(),
         }
@@ -168,7 +179,7 @@ pub struct CaptureContractStatusCounts {
 }
 
 impl CaptureContractStatusCounts {
-    fn increment(&mut self, status: &str) {
+    pub(crate) fn increment(&mut self, status: &str) {
         match status {
             "declared_and_satisfied" => self.declared_and_satisfied += 1,
             "declared_but_violated" => self.declared_but_violated += 1,
@@ -278,10 +289,10 @@ pub struct CaptureValidationReport {
 }
 
 #[derive(Debug, Clone)]
-struct StageSpec {
-    stage_id: String,
-    store_path: String,
-    ingestion_id: String,
+pub(crate) struct StageSpec {
+    pub(crate) stage_id: String,
+    pub(crate) store_path: String,
+    pub(crate) ingestion_id: String,
 }
 
 #[derive(Debug, Clone)]
@@ -292,13 +303,13 @@ struct LinkSpec {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum TypeConversion {
+pub(crate) enum TypeConversion {
     IntegerToString,
     StringToInteger,
 }
 
 #[derive(Debug, Clone)]
-enum ContractOp {
+pub(crate) enum ContractOp {
     Preserve {
         pointer: String,
         tokens: Vec<String>,
@@ -335,7 +346,7 @@ enum ContractOp {
 }
 
 impl ContractOp {
-    fn name(&self) -> &'static str {
+    pub(crate) fn name(&self) -> &'static str {
         match self {
             Self::Preserve { .. } => "preserve",
             Self::Rename { .. } => "rename",
@@ -347,7 +358,7 @@ impl ContractOp {
         }
     }
 
-    fn pointers(&self) -> (&str, Option<&str>) {
+    pub(crate) fn pointers(&self) -> (&str, Option<&str>) {
         match self {
             Self::Preserve { pointer, .. }
             | Self::Remove { pointer, .. }
@@ -361,9 +372,9 @@ impl ContractOp {
 }
 
 #[derive(Debug, Clone)]
-struct ContractRule {
-    id: String,
-    op: ContractOp,
+pub(crate) struct ContractRule {
+    pub(crate) id: String,
+    pub(crate) op: ContractOp,
 }
 
 #[derive(Debug, Clone)]
@@ -403,7 +414,7 @@ fn open_bundle_nonblocking(path: &Path) -> io::Result<File> {
     }
 }
 
-fn read_bundle_file(path: &Path) -> Result<Vec<u8>, CaptureError> {
+pub(crate) fn read_bundle_file(path: &Path) -> Result<Vec<u8>, CaptureError> {
     let metadata = std::fs::metadata(path)
         .map_err(|error| CaptureError::io(format!("cannot access bundle: {error}")))?;
     if !metadata.is_file() {
@@ -434,7 +445,7 @@ fn read_bundle_file(path: &Path) -> Result<Vec<u8>, CaptureError> {
     Ok(bytes)
 }
 
-fn expect_object<'a>(
+pub(crate) fn expect_object<'a>(
     value: &'a JsonValue,
     context: &str,
 ) -> Result<&'a BTreeMap<String, JsonValue>, CaptureError> {
@@ -443,7 +454,7 @@ fn expect_object<'a>(
         .ok_or_else(|| CaptureError::invalid(format!("{context} must be a JSON object")))
 }
 
-fn reject_unknown_fields(
+pub(crate) fn reject_unknown_fields(
     object: &BTreeMap<String, JsonValue>,
     allowed: &[&str],
     context: &str,
@@ -459,7 +470,7 @@ fn reject_unknown_fields(
     Ok(())
 }
 
-fn require_field<'a>(
+pub(crate) fn require_field<'a>(
     object: &'a BTreeMap<String, JsonValue>,
     field: &str,
     context: &str,
@@ -469,7 +480,7 @@ fn require_field<'a>(
         .ok_or_else(|| CaptureError::invalid(format!("missing field '{field}' in {context}")))
 }
 
-fn expect_string<'a>(
+pub(crate) fn expect_string<'a>(
     object: &'a BTreeMap<String, JsonValue>,
     field: &str,
     context: &str,
@@ -481,7 +492,7 @@ fn expect_string<'a>(
         })
 }
 
-fn expect_u64(
+pub(crate) fn expect_u64(
     object: &BTreeMap<String, JsonValue>,
     field: &str,
     context: &str,
@@ -496,7 +507,7 @@ fn expect_u64(
         })
 }
 
-fn bounded_text(text: &str, max_chars: usize) -> String {
+pub(crate) fn bounded_text(text: &str, max_chars: usize) -> String {
     let mut out = String::new();
     for character in text.chars().take(max_chars) {
         out.extend(character.escape_default());
@@ -507,7 +518,7 @@ fn bounded_text(text: &str, max_chars: usize) -> String {
     out
 }
 
-fn is_ascii_id(value: &str) -> bool {
+pub(crate) fn is_ascii_id(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= MAX_STAGE_ID_BYTES
         && value
@@ -515,7 +526,7 @@ fn is_ascii_id(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b':' | b'-'))
 }
 
-fn is_ingestion_id(value: &str) -> bool {
+pub(crate) fn is_ingestion_id(value: &str) -> bool {
     let Some(hex) = value.strip_prefix("ing_") else {
         return false;
     };
@@ -525,7 +536,7 @@ fn is_ingestion_id(value: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-fn parse_stage(value: &JsonValue, context: &str) -> Result<StageSpec, CaptureError> {
+pub(crate) fn parse_stage(value: &JsonValue, context: &str) -> Result<StageSpec, CaptureError> {
     let object = expect_object(value, context)?;
     reject_unknown_fields(object, &["stage_id", "store_path", "ingestion_id"], context)?;
     let stage_id = expect_string(object, "stage_id", context)?.to_owned();
@@ -556,7 +567,7 @@ fn parse_stage(value: &JsonValue, context: &str) -> Result<StageSpec, CaptureErr
     })
 }
 
-fn parse_link_key(value: &JsonValue, context: &str) -> Result<String, CaptureError> {
+pub(crate) fn parse_link_key(value: &JsonValue, context: &str) -> Result<String, CaptureError> {
     let key = value
         .as_str()
         .ok_or_else(|| CaptureError::invalid(format!("{context} must be a string")))?;
@@ -592,7 +603,7 @@ fn parse_link(value: &JsonValue, index: usize) -> Result<LinkSpec, CaptureError>
     })
 }
 
-fn parse_pointer(pointer: &str, context: &str) -> Result<Vec<String>, CaptureError> {
+pub(crate) fn parse_pointer(pointer: &str, context: &str) -> Result<Vec<String>, CaptureError> {
     if pointer.is_empty() || !pointer.starts_with('/') || pointer.len() > MAX_CONTRACT_POINTER_BYTES
     {
         return Err(CaptureError::invalid(format!(
@@ -733,7 +744,9 @@ fn parse_rule(value: &JsonValue, index: usize) -> Result<ContractRule, CaptureEr
     Ok(ContractRule { id, op: rule_op })
 }
 
-fn parse_contract(value: &JsonValue) -> Result<(String, Vec<ContractRule>), CaptureError> {
+pub(crate) fn parse_contract(
+    value: &JsonValue,
+) -> Result<(String, Vec<ContractRule>), CaptureError> {
     let object = expect_object(value, "contract")?;
     reject_unknown_fields(object, &["contract_version", "rules"], "contract")?;
     let version = expect_string(object, "contract_version", "contract")?.to_owned();
@@ -857,7 +870,7 @@ fn parse_bundle(bytes: &[u8]) -> Result<ParsedBundle, CaptureError> {
     })
 }
 
-fn resolve_store_path(bundle_path: &Path, raw: &str) -> PathBuf {
+pub(crate) fn resolve_store_path(bundle_path: &Path, raw: &str) -> PathBuf {
     let path = Path::new(raw);
     if path.is_absolute() {
         return path.to_path_buf();
@@ -869,7 +882,7 @@ fn resolve_store_path(bundle_path: &Path, raw: &str) -> PathBuf {
     parent.join(path)
 }
 
-fn ensure_regular_store(path: &Path, label: &str) -> Result<(), CaptureError> {
+pub(crate) fn ensure_regular_store(path: &Path, label: &str) -> Result<(), CaptureError> {
     match std::fs::metadata(path) {
         Ok(metadata) if metadata.is_file() => Ok(()),
         Ok(_) => Err(CaptureError::io(format!(
@@ -927,7 +940,7 @@ fn check_capture_paths(
     Ok(())
 }
 
-fn open_verified_stage(
+pub(crate) fn open_verified_stage(
     store_path: &Path,
     spec: &StageSpec,
 ) -> Result<(ReplaySource, CaptureStageSummary), CaptureError> {
@@ -948,9 +961,11 @@ fn open_verified_stage(
     Ok((source, stage_summary))
 }
 
-fn prepare_capture(bundle_path: &Path) -> Result<PreparedCapture, CaptureError> {
-    let bytes = read_bundle_file(bundle_path)?;
-    let parsed = parse_bundle(&bytes)?;
+fn prepare_capture_bytes(
+    bundle_path: &Path,
+    bytes: &[u8],
+) -> Result<PreparedCapture, CaptureError> {
+    let parsed = parse_bundle(bytes)?;
     let store_a = resolve_store_path(bundle_path, &parsed.stage_a.store_path);
     let store_b = resolve_store_path(bundle_path, &parsed.stage_b.store_path);
     check_capture_paths(bundle_path, &store_a, &store_b)?;
@@ -979,9 +994,17 @@ fn prepare_capture(bundle_path: &Path) -> Result<PreparedCapture, CaptureError> 
     })
 }
 
-/// Strictly validate a capture bundle and both referenced read-only evidence stores.
-pub fn validate_capture_bundle(path: &Path) -> Result<CaptureValidationReport, CaptureError> {
-    let prepared = prepare_capture(path)?;
+fn prepare_capture(bundle_path: &Path) -> Result<PreparedCapture, CaptureError> {
+    let bytes = read_bundle_file(bundle_path)?;
+    prepare_capture_bytes(bundle_path, &bytes)
+}
+
+/// Strictly validate a capture bundle already read once from `path`.
+pub(crate) fn validate_capture_bundle_bytes(
+    path: &Path,
+    bytes: &[u8],
+) -> Result<CaptureValidationReport, CaptureError> {
+    let prepared = prepare_capture_bytes(path, bytes)?;
     let mut key_counts: BTreeMap<&str, usize> = BTreeMap::new();
     for link in &prepared.parsed.links {
         *key_counts.entry(link.key.as_str()).or_insert(0) += 1;
@@ -1013,8 +1036,14 @@ pub fn validate_capture_bundle(path: &Path) -> Result<CaptureValidationReport, C
     })
 }
 
+/// Strictly validate a capture bundle and both referenced read-only evidence stores.
+pub fn validate_capture_bundle(path: &Path) -> Result<CaptureValidationReport, CaptureError> {
+    let bytes = read_bundle_file(path)?;
+    validate_capture_bundle_bytes(path, &bytes)
+}
+
 #[derive(Debug, Clone, Copy)]
-enum Lookup<'a> {
+pub(crate) enum Lookup<'a> {
     Found(&'a JsonValue),
     Absent,
     Unsupported,
@@ -1031,7 +1060,7 @@ fn parse_array_index_token(token: &str) -> Option<usize> {
     token.parse::<usize>().ok()
 }
 
-fn lookup_at<'a>(root: &'a JsonValue, tokens: &[String]) -> Lookup<'a> {
+pub(crate) fn lookup_at<'a>(root: &'a JsonValue, tokens: &[String]) -> Lookup<'a> {
     let mut current = root;
     for token in tokens {
         match current {
@@ -1054,7 +1083,7 @@ fn lookup_at<'a>(root: &'a JsonValue, tokens: &[String]) -> Lookup<'a> {
     Lookup::Found(current)
 }
 
-fn value_type(value: &JsonValue) -> &'static str {
+pub(crate) fn value_type(value: &JsonValue) -> &'static str {
     match value {
         JsonValue::Null => "null",
         JsonValue::Bool(_) => "boolean",
@@ -1065,7 +1094,7 @@ fn value_type(value: &JsonValue) -> &'static str {
     }
 }
 
-fn value_length(value: &JsonValue) -> Option<u64> {
+pub(crate) fn value_length(value: &JsonValue) -> Option<u64> {
     match value {
         JsonValue::String(text) => Some(text.len() as u64),
         JsonValue::Array(values) => Some(values.len() as u64),
@@ -1074,7 +1103,7 @@ fn value_length(value: &JsonValue) -> Option<u64> {
     }
 }
 
-fn bounded_pointer(pointer: &str) -> (String, bool) {
+pub(crate) fn bounded_pointer(pointer: &str) -> (String, bool) {
     if pointer.len() <= MAX_CAPTURE_POINTER_BYTES {
         return (pointer.to_owned(), false);
     }
@@ -1097,12 +1126,12 @@ fn join_pointer(base: &str, token: &str) -> String {
     }
 }
 
-struct RuleSpec<'a> {
-    status: &'static str,
-    reason: &'static str,
-    detail: bool,
-    before: Option<&'a JsonValue>,
-    after: Option<&'a JsonValue>,
+pub(crate) struct RuleSpec<'a> {
+    pub(crate) status: &'static str,
+    pub(crate) reason: &'static str,
+    pub(crate) detail: bool,
+    pub(crate) before: Option<&'a JsonValue>,
+    pub(crate) after: Option<&'a JsonValue>,
 }
 
 fn rule_spec<'a>(
@@ -1336,7 +1365,11 @@ fn parse_capture_timestamp(text: &str) -> Result<ParsedTimestamp, ()> {
     })
 }
 
-fn evaluate_rule<'a>(rule: &ContractRule, a: &'a JsonValue, b: &'a JsonValue) -> RuleSpec<'a> {
+pub(crate) fn evaluate_rule<'a>(
+    rule: &ContractRule,
+    a: &'a JsonValue,
+    b: &'a JsonValue,
+) -> RuleSpec<'a> {
     match &rule.op {
         ContractOp::Preserve { tokens, .. } => {
             let a_lookup = lookup_at(a, tokens);
@@ -1770,12 +1803,12 @@ fn evaluate_rule<'a>(rule: &ContractRule, a: &'a JsonValue, b: &'a JsonValue) ->
     }
 }
 
-struct CoverageIndex {
+pub(crate) struct CoverageIndex {
     pointers: BTreeSet<String>,
 }
 
 impl CoverageIndex {
-    fn from_rules(rules: &[ContractRule]) -> Self {
+    pub(crate) fn from_rules(rules: &[ContractRule]) -> Self {
         let mut pointers = BTreeSet::new();
         for rule in rules {
             let (primary, secondary) = rule.op.pointers();
@@ -1787,7 +1820,7 @@ impl CoverageIndex {
         Self { pointers }
     }
 
-    fn covers(&self, observed: &str) -> bool {
+    pub(crate) fn covers(&self, observed: &str) -> bool {
         if self.pointers.contains(observed) {
             return true;
         }
@@ -1801,7 +1834,7 @@ impl CoverageIndex {
     }
 }
 
-fn summarize_value(value: Option<&JsonValue>) -> (Option<String>, Option<u64>) {
+pub(crate) fn summarize_value(value: Option<&JsonValue>) -> (Option<String>, Option<u64>) {
     match value {
         Some(value) => (Some(value_type(value).to_owned()), value_length(value)),
         None => (None, None),
@@ -1863,7 +1896,7 @@ fn unlinked_detail(side: &str, index: u64, record: &ReplayRecord) -> CaptureReco
     }
 }
 
-fn payload_difference_count(a: &[u8], b: &[u8]) -> u64 {
+pub(crate) fn payload_difference_count(a: &[u8], b: &[u8]) -> u64 {
     let common = a.len().min(b.len());
     let mut count = 0u64;
     for index in 0..common {
@@ -1966,7 +1999,7 @@ struct ComparisonBuilder {
     earliest: Option<CaptureEarliestBoundary>,
 }
 
-fn parse_record_payload(record: &ReplayRecord) -> Result<JsonValue, String> {
+pub(crate) fn parse_record_payload(record: &ReplayRecord) -> Result<JsonValue, String> {
     parse_json_value(&record.payload).map_err(|error| error.to_string())
 }
 
@@ -2353,7 +2386,7 @@ fn build_compare_report(prepared: PreparedCapture) -> Result<CaptureCompareRepor
     Ok(report)
 }
 
-fn walk_differences<'a>(
+pub(crate) fn walk_differences<'a>(
     left: &'a JsonValue,
     right: &'a JsonValue,
     pointer: &str,

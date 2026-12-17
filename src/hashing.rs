@@ -25,6 +25,8 @@ const DOMAIN_EXPERIMENT_MANIFEST_HASH: &[u8] = b"aegis.experiment.manifest-hash.
 const DOMAIN_EXPERIMENT_RUN_ID: &[u8] = b"aegis.experiment.run-id.v1\0";
 const DOMAIN_CAPTURE_BUNDLE_HASH: &[u8] = b"aegis.capture.bundle-hash.v1\0";
 const DOMAIN_CAPTURE_BUNDLE_ID: &[u8] = b"aegis.capture.bundle-id.v1\0";
+const DOMAIN_CAPTURE_PIPELINE_BUNDLE_HASH: &[u8] = b"aegis.capture.bundle-hash.v2\0";
+const DOMAIN_CAPTURE_PIPELINE_BUNDLE_ID: &[u8] = b"aegis.capture.bundle-id.v2\0";
 
 fn prefixed_hex(hash: &blake3::Hash) -> String {
     format!("blake3:{}", hash.to_hex())
@@ -270,6 +272,24 @@ pub fn capture_bundle_hash(canonical_body_bytes: &[u8]) -> String {
 pub fn capture_bundle_id(bundle_hash_value: &str) -> String {
     let mut hasher = blake3::Hasher::new();
     hasher.update(DOMAIN_CAPTURE_BUNDLE_ID);
+    update_length_prefixed(&mut hasher, bundle_hash_value.as_bytes());
+    let digest = hasher.finalize();
+    let hex = digest.to_hex();
+    format!("bnd_{}", &hex.as_str()[..32])
+}
+
+/// Canonical multi-stage capture-bundle body hash using the Phase 6.2 bundle hash domain.
+pub fn capture_pipeline_bundle_hash(canonical_body_bytes: &[u8]) -> String {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(DOMAIN_CAPTURE_PIPELINE_BUNDLE_HASH);
+    hasher.update(canonical_body_bytes);
+    prefixed_hex(&hasher.finalize())
+}
+
+/// Deterministic multi-stage capture-bundle identifier derived from the bundle hash string.
+pub fn capture_pipeline_bundle_id(bundle_hash_value: &str) -> String {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(DOMAIN_CAPTURE_PIPELINE_BUNDLE_ID);
     update_length_prefixed(&mut hasher, bundle_hash_value.as_bytes());
     let digest = hasher.finalize();
     let hex = digest.to_hex();

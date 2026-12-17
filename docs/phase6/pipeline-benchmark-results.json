@@ -1,0 +1,1265 @@
+{
+  "schema": "aegis.phase6.pipeline-benchmark.v1",
+  "date_utc": "2026-12-17T11:19:11Z",
+  "method": {
+    "binary": "target/release/aegis",
+    "seal_helper": "target/release/examples/capture_pipeline_bundle_seal",
+    "repetitions": 3,
+    "timer": "/usr/bin/time -f '%e %U %S %M'",
+    "measured_window": "single release CLI `capture validate` or `capture diagnose` invocation; dataset/ingestion/bundle sealing excluded",
+    "phase_interpretation": "validate = strict bundle/path parse + read-only store verification + link validation; diagnose additionally = semantic rules, correspondence/restoration graph, detail/report construction; difference is derived end-to-end overhead, not internal profiling",
+    "data": "synthetic deterministic JSONL outside repository, removed after run",
+    "warmup": "none",
+    "pin_cpu": false
+  },
+  "environment": {
+    "platform": "Linux-6.8.0-155-generic-x86_64-with-glibc2.39",
+    "os": "Linux",
+    "machine": "x86_64",
+    "cpu_model": "AMD Ryzen 5 PRO 5675U with Radeon Graphics",
+    "cpu_count": 12,
+    "memory_total_kb": 31617712,
+    "rustc": "rustc 1.91.1 (ed61e7d7e 2025-11-07)",
+    "cargo": "cargo 1.91.1 (ea2d97820 2025-10-10)",
+    "binary_sha256": "ecd3309ece56c5fa13d9423c9f849033dbded46fd4f53c4b7efcd792ad5f1a90",
+    "seal_helper_sha256": "b8d02e94f5101eb84eaf449c6c7cf8b2eb4cb94396eb973e5d8fa627d4877cc3",
+    "git_head": "9748b78a15cb1e15cb6911c7281bb26a9ee5ab3c",
+    "git_dirty": true
+  },
+  "commands": [
+    "cargo build --release --locked",
+    "cargo build --release --locked --example capture_pipeline_bundle_seal",
+    "python3 scripts/benchmark_phase6_pipeline.py --output docs/phase6/pipeline-benchmark-results.json"
+  ],
+  "workloads": [
+    {
+      "name": "small_three_stage",
+      "description": "3 stages, 100 linked records/stage",
+      "stage_count": 3,
+      "records_per_stage": 100,
+      "link_mode": "all",
+      "link_declarations": 200,
+      "rule_count": 12,
+      "extra_fields": 0,
+      "stage_input_bytes": [
+        9560,
+        9270,
+        9270
+      ],
+      "bundle_bytes": 11031,
+      "bundle_sha256": "2eb298dcabb65198369840759c4480310b680850486d4842d4b3c14ae797cd67",
+      "operations": {
+        "capture validate": {
+          "wall_s": {
+            "median": 0.0,
+            "min": 0.0,
+            "max": 0.0,
+            "spread": 0.0
+          },
+          "user_s": {
+            "median": 0.0,
+            "min": 0.0,
+            "max": 0.0,
+            "spread": 0.0
+          },
+          "system_s": {
+            "median": 0.0,
+            "min": 0.0,
+            "max": 0.0,
+            "spread": 0.0
+          },
+          "max_rss_kb": {
+            "median": 8320,
+            "min": 8192,
+            "max": 8448,
+            "spread": 256
+          },
+          "wall_external_s": {
+            "median": 0.010247,
+            "min": 0.010143,
+            "max": 0.010253,
+            "spread": 0.00011000000000000072
+          },
+          "deterministic_output": true,
+          "repetitions": 3,
+          "samples": [
+            {
+              "exit_code": 0,
+              "wall_s": 0.0,
+              "user_s": 0.0,
+              "system_s": 0.0,
+              "max_rss_kb": 8448,
+              "wall_external_s": 0.010143,
+              "stdout_bytes": 2781,
+              "stdout_sha256": "6f90e0a94ac5dc8abd31603d04844c2c24a44e069590c94d8a530556275a5924"
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 0.0,
+              "user_s": 0.0,
+              "system_s": 0.0,
+              "max_rss_kb": 8192,
+              "wall_external_s": 0.010247,
+              "stdout_bytes": 2781,
+              "stdout_sha256": "6f90e0a94ac5dc8abd31603d04844c2c24a44e069590c94d8a530556275a5924"
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 0.0,
+              "user_s": 0.0,
+              "system_s": 0.0,
+              "max_rss_kb": 8320,
+              "wall_external_s": 0.010253,
+              "stdout_bytes": 2781,
+              "stdout_sha256": "6f90e0a94ac5dc8abd31603d04844c2c24a44e069590c94d8a530556275a5924"
+            }
+          ]
+        },
+        "capture diagnose": {
+          "wall_s": {
+            "median": 0.01,
+            "min": 0.01,
+            "max": 0.01,
+            "spread": 0.0
+          },
+          "user_s": {
+            "median": 0.01,
+            "min": 0.01,
+            "max": 0.01,
+            "spread": 0.0
+          },
+          "system_s": {
+            "median": 0.0,
+            "min": 0.0,
+            "max": 0.0,
+            "spread": 0.0
+          },
+          "max_rss_kb": {
+            "median": 9296,
+            "min": 9248,
+            "max": 9508,
+            "spread": 260
+          },
+          "wall_external_s": {
+            "median": 0.018827,
+            "min": 0.018616,
+            "max": 0.019258,
+            "spread": 0.0006420000000000002
+          },
+          "deterministic_output": true,
+          "repetitions": 3,
+          "samples": [
+            {
+              "exit_code": 0,
+              "wall_s": 0.01,
+              "user_s": 0.01,
+              "system_s": 0.0,
+              "max_rss_kb": 9248,
+              "wall_external_s": 0.019258,
+              "stdout_bytes": 317970,
+              "stdout_sha256": "bcd89478e926caf7b1e00fcbe310f34248f959ff6efd240fe5e275bf032eee8b"
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 0.01,
+              "user_s": 0.01,
+              "system_s": 0.0,
+              "max_rss_kb": 9296,
+              "wall_external_s": 0.018616,
+              "stdout_bytes": 317970,
+              "stdout_sha256": "bcd89478e926caf7b1e00fcbe310f34248f959ff6efd240fe5e275bf032eee8b"
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 0.01,
+              "user_s": 0.01,
+              "system_s": 0.0,
+              "max_rss_kb": 9508,
+              "wall_external_s": 0.018827,
+              "stdout_bytes": 317970,
+              "stdout_sha256": "bcd89478e926caf7b1e00fcbe310f34248f959ff6efd240fe5e275bf032eee8b"
+            }
+          ]
+        }
+      },
+      "derived_diagnosis_overhead_s_median": 0.01
+    },
+    {
+      "name": "medium_three_stage",
+      "description": "3 stages, 2,000 linked records/stage",
+      "stage_count": 3,
+      "records_per_stage": 2000,
+      "link_mode": "all",
+      "link_declarations": 4000,
+      "rule_count": 12,
+      "extra_fields": 0,
+      "stage_input_bytes": [
+        203560,
+        194670,
+        194670
+      ],
+      "bundle_bytes": 210832,
+      "bundle_sha256": "8d057c58878b2c38ebfe502f81b0c3f09a408067bd1c4bb616fb44e853f6f83d",
+      "operations": {
+        "capture validate": {
+          "wall_s": {
+            "median": 0.05,
+            "min": 0.05,
+            "max": 0.06,
+            "spread": 0.009999999999999995
+          },
+          "user_s": {
+            "median": 0.04,
+            "min": 0.04,
+            "max": 0.05,
+            "spread": 0.010000000000000002
+          },
+          "system_s": {
+            "median": 0.0,
+            "min": 0.0,
+            "max": 0.01,
+            "spread": 0.01
+          },
+          "max_rss_kb": {
+            "median": 17480,
+            "min": 17236,
+            "max": 17480,
+            "spread": 244
+          },
+          "wall_external_s": {
+            "median": 0.054221,
+            "min": 0.053961,
+            "max": 0.065348,
+            "spread": 0.011387000000000001
+          },
+          "deterministic_output": true,
+          "repetitions": 3,
+          "samples": [
+            {
+              "exit_code": 0,
+              "wall_s": 0.06,
+              "user_s": 0.05,
+              "system_s": 0.01,
+              "max_rss_kb": 17236,
+              "wall_external_s": 0.065348,
+              "stdout_bytes": 2794,
+              "stdout_sha256": "420db946f8e31a20fcf780318cb59896c8533345dbc8d50c2fb6b1faded0c6d6"
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 0.05,
+              "user_s": 0.04,
+              "system_s": 0.0,
+              "max_rss_kb": 17480,
+              "wall_external_s": 0.054221,
+              "stdout_bytes": 2794,
+              "stdout_sha256": "420db946f8e31a20fcf780318cb59896c8533345dbc8d50c2fb6b1faded0c6d6"
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 0.05,
+              "user_s": 0.04,
+              "system_s": 0.0,
+              "max_rss_kb": 17480,
+              "wall_external_s": 0.053961,
+              "stdout_bytes": 2794,
+              "stdout_sha256": "420db946f8e31a20fcf780318cb59896c8533345dbc8d50c2fb6b1faded0c6d6"
+            }
+          ]
+        },
+        "capture diagnose": {
+          "wall_s": {
+            "median": 0.22,
+            "min": 0.19,
+            "max": 0.23,
+            "spread": 0.04000000000000001
+          },
+          "user_s": {
+            "median": 0.2,
+            "min": 0.17,
+            "max": 0.21,
+            "spread": 0.03999999999999998
+          },
+          "system_s": {
+            "median": 0.01,
+            "min": 0.01,
+            "max": 0.01,
+            "spread": 0.0
+          },
+          "max_rss_kb": {
+            "median": 14392,
+            "min": 14388,
+            "max": 14644,
+            "spread": 256
+          },
+          "wall_external_s": {
+            "median": 0.224625,
+            "min": 0.194867,
+            "max": 0.235438,
+            "spread": 0.040570999999999996
+          },
+          "deterministic_output": true,
+          "repetitions": 3,
+          "samples": [
+            {
+              "exit_code": 0,
+              "wall_s": 0.19,
+              "user_s": 0.17,
+              "system_s": 0.01,
+              "max_rss_kb": 14392,
+              "wall_external_s": 0.194867,
+              "stdout_bytes": 524654,
+              "stdout_sha256": "4404b4fab9abe22613d1e3e28053d0412555893a8eda5f57fc35269cf37011a9"
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 0.22,
+              "user_s": 0.2,
+              "system_s": 0.01,
+              "max_rss_kb": 14388,
+              "wall_external_s": 0.224625,
+              "stdout_bytes": 524654,
+              "stdout_sha256": "4404b4fab9abe22613d1e3e28053d0412555893a8eda5f57fc35269cf37011a9"
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 0.23,
+              "user_s": 0.21,
+              "system_s": 0.01,
+              "max_rss_kb": 14644,
+              "wall_external_s": 0.235438,
+              "stdout_bytes": 524654,
+              "stdout_sha256": "4404b4fab9abe22613d1e3e28053d0412555893a8eda5f57fc35269cf37011a9"
+            }
+          ]
+        }
+      },
+      "derived_diagnosis_overhead_s_median": 0.17
+    },
+    {
+      "name": "large_three_stage",
+      "description": "3 stages, 10,000 linked records/stage",
+      "stage_count": 3,
+      "records_per_stage": 10000,
+      "link_mode": "all",
+      "link_declarations": 20000,
+      "rule_count": 12,
+      "extra_fields": 0,
+      "stage_input_bytes": [
+        1035560,
+        986670,
+        986670
+      ],
+      "bundle_bytes": 1074831,
+      "bundle_sha256": "ebd539708b7279055c8e2e9bd9e21d2ae3a50aecaa851c107854d49ed6a5394b",
+      "operations": {
+        "capture validate": {
+          "wall_s": {
+            "median": 0.34,
+            "min": 0.32,
+            "max": 0.38,
+            "spread": 0.06
+          },
+          "user_s": {
+            "median": 0.29,
+            "min": 0.26,
+            "max": 0.33,
+            "spread": 0.07
+          },
+          "system_s": {
+            "median": 0.05,
+            "min": 0.05,
+            "max": 0.06,
+            "spread": 0.009999999999999995
+          },
+          "max_rss_kb": {
+            "median": 56068,
+            "min": 55944,
+            "max": 56228,
+            "spread": 284
+          },
+          "wall_external_s": {
+            "median": 0.344744,
+            "min": 0.325158,
+            "max": 0.385116,
+            "spread": 0.05995800000000001
+          },
+          "deterministic_output": true,
+          "repetitions": 3,
+          "samples": [
+            {
+              "exit_code": 0,
+              "wall_s": 0.34,
+              "user_s": 0.29,
+              "system_s": 0.05,
+              "max_rss_kb": 55944,
+              "wall_external_s": 0.344744,
+              "stdout_bytes": 2800,
+              "stdout_sha256": "48f4816908cd20c060a871fc821a23422fc23f01dd6bf8d80fdc348925df5909"
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 0.38,
+              "user_s": 0.33,
+              "system_s": 0.05,
+              "max_rss_kb": 56228,
+              "wall_external_s": 0.385116,
+              "stdout_bytes": 2800,
+              "stdout_sha256": "48f4816908cd20c060a871fc821a23422fc23f01dd6bf8d80fdc348925df5909"
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 0.32,
+              "user_s": 0.26,
+              "system_s": 0.06,
+              "max_rss_kb": 56068,
+              "wall_external_s": 0.325158,
+              "stdout_bytes": 2800,
+              "stdout_sha256": "48f4816908cd20c060a871fc821a23422fc23f01dd6bf8d80fdc348925df5909"
+            }
+          ]
+        },
+        "capture diagnose": {
+          "wall_s": {
+            "median": 0.83,
+            "min": 0.67,
+            "max": 1.23,
+            "spread": 0.5599999999999999
+          },
+          "user_s": {
+            "median": 0.78,
+            "min": 0.62,
+            "max": 1.17,
+            "spread": 0.5499999999999999
+          },
+          "system_s": {
+            "median": 0.05,
+            "min": 0.04,
+            "max": 0.05,
+            "spread": 0.010000000000000002
+          },
+          "max_rss_kb": {
+            "median": 40672,
+            "min": 40548,
+            "max": 40680,
+            "spread": 132
+          },
+          "wall_external_s": {
+            "median": 0.83923,
+            "min": 0.673135,
+            "max": 1.236339,
+            "spread": 0.563204
+          },
+          "deterministic_output": true,
+          "repetitions": 3,
+          "samples": [
+            {
+              "exit_code": 0,
+              "wall_s": 1.23,
+              "user_s": 1.17,
+              "system_s": 0.05,
+              "max_rss_kb": 40672,
+              "wall_external_s": 1.236339,
+              "stdout_bytes": 524688,
+              "stdout_sha256": "3af0477f54af01d55308cb27163650e5f414b7076aec98f93c224d519c3370a7"
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 0.83,
+              "user_s": 0.78,
+              "system_s": 0.05,
+              "max_rss_kb": 40548,
+              "wall_external_s": 0.83923,
+              "stdout_bytes": 524688,
+              "stdout_sha256": "3af0477f54af01d55308cb27163650e5f414b7076aec98f93c224d519c3370a7"
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 0.67,
+              "user_s": 0.62,
+              "system_s": 0.04,
+              "max_rss_kb": 40680,
+              "wall_external_s": 0.673135,
+              "stdout_bytes": 524688,
+              "stdout_sha256": "3af0477f54af01d55308cb27163650e5f414b7076aec98f93c224d519c3370a7"
+            }
+          ]
+        }
+      },
+      "derived_diagnosis_overhead_s_median": 0.49
+    },
+    {
+      "name": "high_unmatched_ratio",
+      "description": "3 stages, 2,000 records/stage with only 100 links/boundary",
+      "stage_count": 3,
+      "records_per_stage": 2000,
+      "link_mode": "few",
+      "link_declarations": 200,
+      "rule_count": 12,
+      "extra_fields": 0,
+      "stage_input_bytes": [
+        203560,
+        194670,
+        194670
+      ],
+      "bundle_bytes": 11034,
+      "bundle_sha256": "30285aeb45ab042798661dc9cf9b997be0b234979f08e6585792b2b61579c0c3",
+      "operations": {
+        "capture validate": {
+          "wall_s": {
+            "median": 0.02,
+            "min": 0.02,
+            "max": 0.02,
+            "spread": 0.0
+          },
+          "user_s": {
+            "median": 0.02,
+            "min": 0.02,
+            "max": 0.02,
+            "spread": 0.0
+          },
+          "system_s": {
+            "median": 0.0,
+            "min": 0.0,
+            "max": 0.0,
+            "spread": 0.0
+          },
+          "max_rss_kb": {
+            "median": 10368,
+            "min": 10368,
+            "max": 10624,
+            "spread": 256
+          },
+          "wall_external_s": {
+            "median": 0.029283,
+            "min": 0.029233,
+            "max": 0.029613,
+            "spread": 0.00038000000000000186
+          },
+          "deterministic_output": true,
+          "repetitions": 3,
+          "samples": [
+            {
+              "exit_code": 0,
+              "wall_s": 0.02,
+              "user_s": 0.02,
+              "system_s": 0.0,
+              "max_rss_kb": 10368,
+              "wall_external_s": 0.029233,
+              "stdout_bytes": 2793,
+              "stdout_sha256": "33672a3019233f005197b54cf3bc387c3aa86fb154b74c83886a788a3b5329b1"
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 0.02,
+              "user_s": 0.02,
+              "system_s": 0.0,
+              "max_rss_kb": 10624,
+              "wall_external_s": 0.029613,
+              "stdout_bytes": 2793,
+              "stdout_sha256": "33672a3019233f005197b54cf3bc387c3aa86fb154b74c83886a788a3b5329b1"
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 0.02,
+              "user_s": 0.02,
+              "system_s": 0.0,
+              "max_rss_kb": 10368,
+              "wall_external_s": 0.029283,
+              "stdout_bytes": 2793,
+              "stdout_sha256": "33672a3019233f005197b54cf3bc387c3aa86fb154b74c83886a788a3b5329b1"
+            }
+          ]
+        },
+        "capture diagnose": {
+          "wall_s": {
+            "median": 0.11,
+            "min": 0.11,
+            "max": 0.11,
+            "spread": 0.0
+          },
+          "user_s": {
+            "median": 0.1,
+            "min": 0.1,
+            "max": 0.11,
+            "spread": 0.009999999999999995
+          },
+          "system_s": {
+            "median": 0.0,
+            "min": 0.0,
+            "max": 0.0,
+            "spread": 0.0
+          },
+          "max_rss_kb": {
+            "median": 11648,
+            "min": 11648,
+            "max": 11648,
+            "spread": 0
+          },
+          "wall_external_s": {
+            "median": 0.117033,
+            "min": 0.114202,
+            "max": 0.118097,
+            "spread": 0.0038949999999999957
+          },
+          "deterministic_output": true,
+          "repetitions": 3,
+          "samples": [
+            {
+              "exit_code": 0,
+              "wall_s": 0.11,
+              "user_s": 0.11,
+              "system_s": 0.0,
+              "max_rss_kb": 11648,
+              "wall_external_s": 0.118097,
+              "stdout_bytes": 499242,
+              "stdout_sha256": "30bf01bb51f0ed8cd4cc3b1c50b4aecbe0e3bbd1dc414b13faf1da92dfadfd61"
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 0.11,
+              "user_s": 0.1,
+              "system_s": 0.0,
+              "max_rss_kb": 11648,
+              "wall_external_s": 0.117033,
+              "stdout_bytes": 499242,
+              "stdout_sha256": "30bf01bb51f0ed8cd4cc3b1c50b4aecbe0e3bbd1dc414b13faf1da92dfadfd61"
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 0.11,
+              "user_s": 0.1,
+              "system_s": 0.0,
+              "max_rss_kb": 11648,
+              "wall_external_s": 0.114202,
+              "stdout_bytes": 499242,
+              "stdout_sha256": "30bf01bb51f0ed8cd4cc3b1c50b4aecbe0e3bbd1dc414b13faf1da92dfadfd61"
+            }
+          ]
+        }
+      },
+      "derived_diagnosis_overhead_s_median": 0.09
+    },
+    {
+      "name": "high_ambiguity_ratio",
+      "description": "3 stages, 2,000 records/stage, all 2,000 links/boundary ambiguous by duplicate key",
+      "stage_count": 3,
+      "records_per_stage": 2000,
+      "link_mode": "ambiguous_pairs",
+      "link_declarations": 4000,
+      "rule_count": 12,
+      "extra_fields": 0,
+      "stage_input_bytes": [
+        203560,
+        194670,
+        194670
+      ],
+      "bundle_bytes": 216614,
+      "bundle_sha256": "43c3c4b7d3027a4ce2b4417783fb5ffb867950cf89c8477276a2bade5125bb9b",
+      "operations": {
+        "capture validate": {
+          "wall_s": {
+            "median": 0.04,
+            "min": 0.04,
+            "max": 0.04,
+            "spread": 0.0
+          },
+          "user_s": {
+            "median": 0.03,
+            "min": 0.03,
+            "max": 0.03,
+            "spread": 0.0
+          },
+          "system_s": {
+            "median": 0.0,
+            "min": 0.0,
+            "max": 0.0,
+            "spread": 0.0
+          },
+          "max_rss_kb": {
+            "median": 17476,
+            "min": 17408,
+            "max": 17536,
+            "spread": 128
+          },
+          "wall_external_s": {
+            "median": 0.043641,
+            "min": 0.042573,
+            "max": 0.043892,
+            "spread": 0.0013190000000000007
+          },
+          "deterministic_output": true,
+          "repetitions": 3,
+          "samples": [
+            {
+              "exit_code": 0,
+              "wall_s": 0.04,
+              "user_s": 0.03,
+              "system_s": 0.0,
+              "max_rss_kb": 17536,
+              "wall_external_s": 0.042573,
+              "stdout_bytes": 2796,
+              "stdout_sha256": "9b97fc7b04c0af020f953389a619f16e6863e93a15ea501b0d1d53e458f0fb4c"
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 0.04,
+              "user_s": 0.03,
+              "system_s": 0.0,
+              "max_rss_kb": 17408,
+              "wall_external_s": 0.043892,
+              "stdout_bytes": 2796,
+              "stdout_sha256": "9b97fc7b04c0af020f953389a619f16e6863e93a15ea501b0d1d53e458f0fb4c"
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 0.04,
+              "user_s": 0.03,
+              "system_s": 0.0,
+              "max_rss_kb": 17476,
+              "wall_external_s": 0.043641,
+              "stdout_bytes": 2796,
+              "stdout_sha256": "9b97fc7b04c0af020f953389a619f16e6863e93a15ea501b0d1d53e458f0fb4c"
+            }
+          ]
+        },
+        "capture diagnose": {
+          "wall_s": {
+            "median": 0.15,
+            "min": 0.12,
+            "max": 0.15,
+            "spread": 0.03
+          },
+          "user_s": {
+            "median": 0.14,
+            "min": 0.11,
+            "max": 0.14,
+            "spread": 0.030000000000000013
+          },
+          "system_s": {
+            "median": 0.0,
+            "min": 0.0,
+            "max": 0.01,
+            "spread": 0.01
+          },
+          "max_rss_kb": {
+            "median": 14380,
+            "min": 14336,
+            "max": 14464,
+            "spread": 128
+          },
+          "wall_external_s": {
+            "median": 0.154712,
+            "min": 0.127525,
+            "max": 0.160155,
+            "spread": 0.03262999999999999
+          },
+          "deterministic_output": true,
+          "repetitions": 3,
+          "samples": [
+            {
+              "exit_code": 0,
+              "wall_s": 0.12,
+              "user_s": 0.11,
+              "system_s": 0.0,
+              "max_rss_kb": 14464,
+              "wall_external_s": 0.127525,
+              "stdout_bytes": 344250,
+              "stdout_sha256": "3ce15e2f50abf1a064354270e6dd7247a1665c19c6098afd882f2a15f5fc06b9"
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 0.15,
+              "user_s": 0.14,
+              "system_s": 0.0,
+              "max_rss_kb": 14380,
+              "wall_external_s": 0.154712,
+              "stdout_bytes": 344250,
+              "stdout_sha256": "3ce15e2f50abf1a064354270e6dd7247a1665c19c6098afd882f2a15f5fc06b9"
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 0.15,
+              "user_s": 0.14,
+              "system_s": 0.01,
+              "max_rss_kb": 14336,
+              "wall_external_s": 0.160155,
+              "stdout_bytes": 344250,
+              "stdout_sha256": "3ce15e2f50abf1a064354270e6dd7247a1665c19c6098afd882f2a15f5fc06b9"
+            }
+          ]
+        }
+      },
+      "derived_diagnosis_overhead_s_median": 0.11
+    },
+    {
+      "name": "many_semantic_rules",
+      "description": "3 stages, 1,000 records/stage, 79 extra fields and 160 preserve rules total (80 per boundary)",
+      "stage_count": 3,
+      "records_per_stage": 1000,
+      "link_mode": "all",
+      "link_declarations": 2000,
+      "rule_count": 160,
+      "extra_fields": 79,
+      "stage_input_bytes": [
+        1422560,
+        1418670,
+        1418670
+      ],
+      "bundle_bytes": 110859,
+      "bundle_sha256": "8b4d2df0676a1a55f8038a044aa296ab88a945a15f9407adcc847fd7795318b3",
+      "operations": {
+        "capture validate": {
+          "wall_s": {
+            "median": 0.22,
+            "min": 0.22,
+            "max": 0.24,
+            "spread": 0.01999999999999999
+          },
+          "user_s": {
+            "median": 0.2,
+            "min": 0.2,
+            "max": 0.22,
+            "spread": 0.01999999999999999
+          },
+          "system_s": {
+            "median": 0.01,
+            "min": 0.01,
+            "max": 0.01,
+            "spread": 0.0
+          },
+          "max_rss_kb": {
+            "median": 16256,
+            "min": 16128,
+            "max": 16256,
+            "spread": 128
+          },
+          "wall_external_s": {
+            "median": 0.224077,
+            "min": 0.223376,
+            "max": 0.24308,
+            "spread": 0.019704
+          },
+          "deterministic_output": true,
+          "repetitions": 3,
+          "samples": [
+            {
+              "exit_code": 0,
+              "wall_s": 0.24,
+              "user_s": 0.22,
+              "system_s": 0.01,
+              "max_rss_kb": 16128,
+              "wall_external_s": 0.24308,
+              "stdout_bytes": 2799,
+              "stdout_sha256": "a7ffcf0a5ab41a14644d93831be70369ea0a2f85bb157d043bb7477125128f1f"
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 0.22,
+              "user_s": 0.2,
+              "system_s": 0.01,
+              "max_rss_kb": 16256,
+              "wall_external_s": 0.224077,
+              "stdout_bytes": 2799,
+              "stdout_sha256": "a7ffcf0a5ab41a14644d93831be70369ea0a2f85bb157d043bb7477125128f1f"
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 0.22,
+              "user_s": 0.2,
+              "system_s": 0.01,
+              "max_rss_kb": 16256,
+              "wall_external_s": 0.223376,
+              "stdout_bytes": 2799,
+              "stdout_sha256": "a7ffcf0a5ab41a14644d93831be70369ea0a2f85bb157d043bb7477125128f1f"
+            }
+          ]
+        },
+        "capture diagnose": {
+          "wall_s": {
+            "median": 1.06,
+            "min": 0.52,
+            "max": 1.07,
+            "spread": 0.55
+          },
+          "user_s": {
+            "median": 1.03,
+            "min": 0.5,
+            "max": 1.04,
+            "spread": 0.54
+          },
+          "system_s": {
+            "median": 0.02,
+            "min": 0.01,
+            "max": 0.03,
+            "spread": 0.019999999999999997
+          },
+          "max_rss_kb": {
+            "median": 15232,
+            "min": 15104,
+            "max": 15360,
+            "spread": 256
+          },
+          "wall_external_s": {
+            "median": 1.066261,
+            "min": 0.523778,
+            "max": 1.076113,
+            "spread": 0.5523350000000001
+          },
+          "deterministic_output": true,
+          "repetitions": 3,
+          "samples": [
+            {
+              "exit_code": 0,
+              "wall_s": 1.07,
+              "user_s": 1.04,
+              "system_s": 0.03,
+              "max_rss_kb": 15232,
+              "wall_external_s": 1.076113,
+              "stdout_bytes": 529183,
+              "stdout_sha256": "e23681dd62446775b904b83bf2e582a7d2e90596a0ef79789a1f6eea75f9f286"
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 1.06,
+              "user_s": 1.03,
+              "system_s": 0.02,
+              "max_rss_kb": 15104,
+              "wall_external_s": 1.066261,
+              "stdout_bytes": 529183,
+              "stdout_sha256": "e23681dd62446775b904b83bf2e582a7d2e90596a0ef79789a1f6eea75f9f286"
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 0.52,
+              "user_s": 0.5,
+              "system_s": 0.01,
+              "max_rss_kb": 15360,
+              "wall_external_s": 0.523778,
+              "stdout_bytes": 529183,
+              "stdout_sha256": "e23681dd62446775b904b83bf2e582a7d2e90596a0ef79789a1f6eea75f9f286"
+            }
+          ]
+        }
+      },
+      "derived_diagnosis_overhead_s_median": 0.84
+    },
+    {
+      "name": "four_stage_pipeline",
+      "description": "4 stages, 1,000 linked records/stage",
+      "stage_count": 4,
+      "records_per_stage": 1000,
+      "link_mode": "all",
+      "link_declarations": 3000,
+      "rule_count": 17,
+      "extra_fields": 0,
+      "stage_input_bytes": [
+        99560,
+        95670,
+        95670,
+        95670
+      ],
+      "bundle_bytes": 154021,
+      "bundle_sha256": "7cbca1929e1b95061d6c02bea8d87092a1002328dc6425bad40d791b11272d7e",
+      "operations": {
+        "capture validate": {
+          "wall_s": {
+            "median": 0.03,
+            "min": 0.03,
+            "max": 0.03,
+            "spread": 0.0
+          },
+          "user_s": {
+            "median": 0.02,
+            "min": 0.01,
+            "max": 0.02,
+            "spread": 0.01
+          },
+          "system_s": {
+            "median": 0.0,
+            "min": 0.0,
+            "max": 0.01,
+            "spread": 0.01
+          },
+          "max_rss_kb": {
+            "median": 15104,
+            "min": 14976,
+            "max": 15104,
+            "spread": 128
+          },
+          "wall_external_s": {
+            "median": 0.032671,
+            "min": 0.031543,
+            "max": 0.032957,
+            "spread": 0.0014139999999999986
+          },
+          "deterministic_output": true,
+          "repetitions": 3,
+          "samples": [
+            {
+              "exit_code": 0,
+              "wall_s": 0.03,
+              "user_s": 0.02,
+              "system_s": 0.0,
+              "max_rss_kb": 15104,
+              "wall_external_s": 0.032957,
+              "stdout_bytes": 3229,
+              "stdout_sha256": "e4fc3d5e3292c509946608c6f17c2a66085bc4f6c52ca37558c4066077afeb1a"
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 0.03,
+              "user_s": 0.01,
+              "system_s": 0.01,
+              "max_rss_kb": 14976,
+              "wall_external_s": 0.031543,
+              "stdout_bytes": 3229,
+              "stdout_sha256": "e4fc3d5e3292c509946608c6f17c2a66085bc4f6c52ca37558c4066077afeb1a"
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 0.03,
+              "user_s": 0.02,
+              "system_s": 0.0,
+              "max_rss_kb": 15104,
+              "wall_external_s": 0.032671,
+              "stdout_bytes": 3229,
+              "stdout_sha256": "e4fc3d5e3292c509946608c6f17c2a66085bc4f6c52ca37558c4066077afeb1a"
+            }
+          ]
+        },
+        "capture diagnose": {
+          "wall_s": {
+            "median": 0.1,
+            "min": 0.1,
+            "max": 0.12,
+            "spread": 0.01999999999999999
+          },
+          "user_s": {
+            "median": 0.09,
+            "min": 0.09,
+            "max": 0.11,
+            "spread": 0.020000000000000004
+          },
+          "system_s": {
+            "median": 0.0,
+            "min": 0.0,
+            "max": 0.01,
+            "spread": 0.01
+          },
+          "max_rss_kb": {
+            "median": 12756,
+            "min": 12672,
+            "max": 12800,
+            "spread": 128
+          },
+          "wall_external_s": {
+            "median": 0.109345,
+            "min": 0.107624,
+            "max": 0.122635,
+            "spread": 0.015010999999999997
+          },
+          "deterministic_output": true,
+          "repetitions": 3,
+          "samples": [
+            {
+              "exit_code": 0,
+              "wall_s": 0.12,
+              "user_s": 0.11,
+              "system_s": 0.0,
+              "max_rss_kb": 12672,
+              "wall_external_s": 0.122635,
+              "stdout_bytes": 526853,
+              "stdout_sha256": "dc896c3449b92e54634432e954fccf1897ff55ac0bfef3a37f4e6c824475eabd"
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 0.1,
+              "user_s": 0.09,
+              "system_s": 0.0,
+              "max_rss_kb": 12800,
+              "wall_external_s": 0.109345,
+              "stdout_bytes": 526853,
+              "stdout_sha256": "dc896c3449b92e54634432e954fccf1897ff55ac0bfef3a37f4e6c824475eabd"
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 0.1,
+              "user_s": 0.09,
+              "system_s": 0.01,
+              "max_rss_kb": 12756,
+              "wall_external_s": 0.107624,
+              "stdout_bytes": 526853,
+              "stdout_sha256": "dc896c3449b92e54634432e954fccf1897ff55ac0bfef3a37f4e6c824475eabd"
+            }
+          ]
+        }
+      },
+      "derived_diagnosis_overhead_s_median": 0.07
+    },
+    {
+      "name": "eight_stage_pipeline",
+      "description": "8 stages, 1,000 linked records/stage",
+      "stage_count": 8,
+      "records_per_stage": 1000,
+      "link_mode": "all",
+      "link_declarations": 7000,
+      "rule_count": 37,
+      "extra_fields": 0,
+      "stage_input_bytes": [
+        99560,
+        95670,
+        95670,
+        95670,
+        95670,
+        95670,
+        95670,
+        95670
+      ],
+      "bundle_bytes": 358774,
+      "bundle_sha256": "e2d24c74af19b82a3a48245d8d1e58f8e1f11a08e5405003590b0a72598c92f3",
+      "operations": {
+        "capture validate": {
+          "wall_s": {
+            "median": 0.07,
+            "min": 0.07,
+            "max": 0.07,
+            "spread": 0.0
+          },
+          "user_s": {
+            "median": 0.05,
+            "min": 0.05,
+            "max": 0.06,
+            "spread": 0.009999999999999995
+          },
+          "system_s": {
+            "median": 0.01,
+            "min": 0.01,
+            "max": 0.02,
+            "spread": 0.01
+          },
+          "max_rss_kb": {
+            "median": 25024,
+            "min": 24864,
+            "max": 25068,
+            "spread": 204
+          },
+          "wall_external_s": {
+            "median": 0.079309,
+            "min": 0.076923,
+            "max": 0.080082,
+            "spread": 0.003158999999999995
+          },
+          "deterministic_output": true,
+          "repetitions": 3,
+          "samples": [
+            {
+              "exit_code": 0,
+              "wall_s": 0.07,
+              "user_s": 0.05,
+              "system_s": 0.01,
+              "max_rss_kb": 24864,
+              "wall_external_s": 0.076923,
+              "stdout_bytes": 4978,
+              "stdout_sha256": "146f7d4b601bce0b81bca92d328a7f9009fb877e5333a2b6916f5f4cb0240393"
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 0.07,
+              "user_s": 0.06,
+              "system_s": 0.01,
+              "max_rss_kb": 25068,
+              "wall_external_s": 0.079309,
+              "stdout_bytes": 4978,
+              "stdout_sha256": "146f7d4b601bce0b81bca92d328a7f9009fb877e5333a2b6916f5f4cb0240393"
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 0.07,
+              "user_s": 0.05,
+              "system_s": 0.02,
+              "max_rss_kb": 25024,
+              "wall_external_s": 0.080082,
+              "stdout_bytes": 4978,
+              "stdout_sha256": "146f7d4b601bce0b81bca92d328a7f9009fb877e5333a2b6916f5f4cb0240393"
+            }
+          ]
+        },
+        "capture diagnose": {
+          "wall_s": {
+            "median": 0.23,
+            "min": 0.22,
+            "max": 0.25,
+            "spread": 0.03
+          },
+          "user_s": {
+            "median": 0.21,
+            "min": 0.2,
+            "max": 0.23,
+            "spread": 0.03
+          },
+          "system_s": {
+            "median": 0.01,
+            "min": 0.01,
+            "max": 0.01,
+            "spread": 0.0
+          },
+          "max_rss_kb": {
+            "median": 19536,
+            "min": 19528,
+            "max": 19596,
+            "spread": 68
+          },
+          "wall_external_s": {
+            "median": 0.231418,
+            "min": 0.226885,
+            "max": 0.256328,
+            "spread": 0.029442999999999997
+          },
+          "deterministic_output": true,
+          "repetitions": 3,
+          "samples": [
+            {
+              "exit_code": 0,
+              "wall_s": 0.23,
+              "user_s": 0.21,
+              "system_s": 0.01,
+              "max_rss_kb": 19536,
+              "wall_external_s": 0.231418,
+              "stdout_bytes": 535674,
+              "stdout_sha256": "d0ebbe5bf35d7d0745c7290502e79795f4aa1262f59e9df5d01cc31b0f05db55"
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 0.22,
+              "user_s": 0.2,
+              "system_s": 0.01,
+              "max_rss_kb": 19596,
+              "wall_external_s": 0.226885,
+              "stdout_bytes": 535674,
+              "stdout_sha256": "d0ebbe5bf35d7d0745c7290502e79795f4aa1262f59e9df5d01cc31b0f05db55"
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 0.25,
+              "user_s": 0.23,
+              "system_s": 0.01,
+              "max_rss_kb": 19528,
+              "wall_external_s": 0.256328,
+              "stdout_bytes": 535674,
+              "stdout_sha256": "d0ebbe5bf35d7d0745c7290502e79795f4aa1262f59e9df5d01cc31b0f05db55"
+            }
+          ]
+        }
+      },
+      "derived_diagnosis_overhead_s_median": 0.16
+    }
+  ],
+  "limitations": [
+    "single local machine, no CPU pinning/cache control/warmup",
+    "setup, ingestion, sealing, cleanup excluded; RSS includes process startup/SQLite overhead",
+    "internal phase breakdown not instrumented: validate/diagnose split and derived difference only",
+    "git_dirty at benchmark time; binary_sha256 pins measured build",
+    "local observations only, not production stress guarantees"
+  ]
+}

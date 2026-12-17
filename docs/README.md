@@ -28,14 +28,27 @@ English is the primary language for current project documentation. Historical Ph
 - [Phase 6.0 Research Final Report](phase6/research/phase6-0-final-report.md) — Detection Pipeline Diagnosis research/design only (CONDITIONAL GO for a narrow cross-stage semantic-integrity pilot)
 - [Phase 6.1 Implementation Report](phase6/phase6-1-report.md) — two-stage capture comparison pilot (`aegis capture validate|compare`), capture bundle/contract, conservative correspondence, adversarial tests, audit and benchmarks
 - [Phase 6.1 Capture Benchmark Results](phase6/benchmark-results.json) — reproducible local release measurements (environment, workloads, repetitions, RSS/report sizes)
+- [Phase 6.2 Implementation Report](phase6/phase6-2-report.md) — strict linear multi-stage pipeline diagnosis (`aegis capture diagnose`), explicit cross-stage correspondence, earliest divergence/restoration observations, tests, audit and benchmarks
+- [Phase 6.2 Pipeline Benchmark Results](phase6/pipeline-benchmark-results.json) — reproducible local multi-stage release measurements
 
-## Phase 6.1 two-stage capture comparison pilot (implemented)
+## Phase 6.2 linear multi-stage pipeline diagnosis (implemented)
+
+- [Phase 6.2 Implementation Report](phase6/phase6-2-report.md)
+- [Multi-Stage Bundle, Contract and Diagnosis Report Format](phase6/pipeline-bundle-format.md)
+- [Correspondence, Earliest Divergence and Restoration Semantics](phase6/pipeline-diagnosis-semantics.md)
+- [CLI: Capture Validate, Compare and Diagnose](phase6/cli-capture-pipeline.md)
+- [Trust Model, Evidence Safety and Limitations](phase6/pipeline-trust-and-limitations.md)
+- [Multi-Stage Benchmark Methodology](phase6/pipeline-benchmarking.md) and [raw results](phase6/pipeline-benchmark-results.json)
+- [ADR-0025: strict linear multi-stage capture diagnosis](decisions/0025-multi-stage-linear-capture-diagnosis.md)
+
+## Phase 6.1 two-stage capture comparison pilot (implemented; v1 compatible)
 
 - [Phase 6.1 Implementation Report](phase6/phase6-1-report.md)
 - [Capture Bundle Format and Semantic Contract](phase6/capture-bundle-format.md)
 - [CLI Usage Guide](phase6/cli-capture.md)
 - [Trust Model and Limitations](phase6/capture-trust-and-limitations.md)
 - [Reproducible Benchmarks](phase6/capture-benchmarking.md) and [benchmark results](phase6/benchmark-results.json)
+- [ADR-0024: two-stage capture bundle and comparison](decisions/0024-capture-bundle-two-stage-comparison.md)
 - [ADR-0024: two-stage capture bundle and semantic comparison contract](decisions/0024-capture-bundle-two-stage-comparison.md)
 
 ## Phase 6.0 research and design (research only; no implementation)

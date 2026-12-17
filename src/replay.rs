@@ -718,6 +718,21 @@ impl ReplaySource {
         ingestion_id: &str,
     ) -> Result<(Self, crate::reconstruct::EvidenceSummary, String), Phase4Error> {
         let conn = open_read_only_connection(store_path)?;
+        Self::open_with_verified_connection(conn, ingestion_id)
+    }
+
+    pub(crate) fn open_with_summary_no_sidecars(
+        store_path: &Path,
+        ingestion_id: &str,
+    ) -> Result<(Self, crate::reconstruct::EvidenceSummary, String), Phase4Error> {
+        let conn = crate::store::open_read_only_capture_connection(store_path)?;
+        Self::open_with_verified_connection(conn, ingestion_id)
+    }
+
+    fn open_with_verified_connection(
+        conn: Connection,
+        ingestion_id: &str,
+    ) -> Result<(Self, crate::reconstruct::EvidenceSummary, String), Phase4Error> {
         conn.execute_batch("BEGIN DEFERRED")
             .map_err(|error| db_query_error("cannot start replay source snapshot", error))?;
         match verify_evidence_connection(&conn, ingestion_id, validate_frame_semantics) {
@@ -736,6 +751,48 @@ impl ReplaySource {
                 Err(error)
             }
         }
+    }
+
+    /// Read one already-verified record by index from this read-only snapshot.
+    /// Verification of the whole snapshot happens on `open`/`open_with_summary`.
+    pub(crate) fn record_at(&self, record_index: u64) -> Result<Option<ReplayRecord>, Phase4Error> {
+        let index = i64::try_from(record_index).map_err(|_| Phase4Error::EvidenceMetadata {
+            message: "record index exceeds SQLite integer range".to_owned(),
+        })?;
+        let row = self
+            .conn
+            .query_row(
+                "SELECT line_number, payload, terminator FROM records
+                 WHERE ingestion_id = ?1 AND record_index = ?2",
+                params![self.ingestion_id, index],
+                |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, Vec<u8>>(1)?,
+                        row.get::<_, String>(2)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(|error| db_query_error("cannot read verified record", error))?;
+        let Some((line_number, payload, terminator_code)) = row else {
+            return Ok(None);
+        };
+        let line_number =
+            u64::try_from(line_number).map_err(|_| Phase4Error::EvidenceMetadata {
+                message: "negative line_number in stored evidence".to_owned(),
+            })?;
+        let terminator =
+            terminator_from_code(&terminator_code).ok_or_else(|| Phase4Error::EvidenceCorrupt {
+                message: "record has unknown terminator".to_owned(),
+            })?;
+        revalidate_payload(record_index, &payload)?;
+        Ok(Some(ReplayRecord {
+            record_index: Some(record_index),
+            line_number,
+            payload,
+            terminator,
+        }))
     }
 
     fn next_inner(&mut self) -> Result<Option<ReplayRecord>, Phase4Error> {

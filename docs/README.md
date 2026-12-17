@@ -25,7 +25,18 @@ English is the primary language for current project documentation. Historical Ph
 - [Phase 5.6 Implementation Report](phase5/phase5-6-report.md) — observational `experiment compare` (Phase 5.5 integrity gate, streaming byte/framing/record/JSON Pointer comparison, provenance matching, conservative attribution)
 - [Phase 5.7 Implementation Report](phase5/phase5-7-report.md) — security hardening, deterministic property/adversarial tests, independent static audit remediation, release benchmarks and Phase 5 closure
 - [Phase 5 Benchmark Results](phase5/benchmark-results.json) — reproducible release-mode measurements (environment, workloads, repetitions, RSS/throughput; local observations)
-- [Phase 6.0 Research Final Report](phase6/research/phase6-0-final-report.md) — Detection Pipeline Diagnosis research/design only (CONDITIONAL GO for a narrow cross-stage semantic-integrity pilot; no Phase 6 implementation, schema or CLI)
+- [Phase 6.0 Research Final Report](phase6/research/phase6-0-final-report.md) — Detection Pipeline Diagnosis research/design only (CONDITIONAL GO for a narrow cross-stage semantic-integrity pilot)
+- [Phase 6.1 Implementation Report](phase6/phase6-1-report.md) — two-stage capture comparison pilot (`aegis capture validate|compare`), capture bundle/contract, conservative correspondence, adversarial tests, audit and benchmarks
+- [Phase 6.1 Capture Benchmark Results](phase6/benchmark-results.json) — reproducible local release measurements (environment, workloads, repetitions, RSS/report sizes)
+
+## Phase 6.1 two-stage capture comparison pilot (implemented)
+
+- [Phase 6.1 Implementation Report](phase6/phase6-1-report.md)
+- [Capture Bundle Format and Semantic Contract](phase6/capture-bundle-format.md)
+- [CLI Usage Guide](phase6/cli-capture.md)
+- [Trust Model and Limitations](phase6/capture-trust-and-limitations.md)
+- [Reproducible Benchmarks](phase6/capture-benchmarking.md) and [benchmark results](phase6/benchmark-results.json)
+- [ADR-0024: two-stage capture bundle and semantic comparison contract](decisions/0024-capture-bundle-two-stage-comparison.md)
 
 ## Phase 6.0 research and design (research only; no implementation)
 

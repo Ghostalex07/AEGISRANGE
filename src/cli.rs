@@ -1,3 +1,6 @@
+use crate::capture::{
+    CaptureCompareReport, CaptureValidationReport, compare_capture_bundle, validate_capture_bundle,
+};
 use crate::experiment::{ExperimentRunReport, run_experiment};
 use crate::experiment_compare::{
     ExperimentCompareFailureReport, ExperimentCompareReport, compare_experiment,
@@ -21,7 +24,8 @@ use crate::store::{
     CheckpointView, Store, StoreError, StoreIngestOutcome, StoreInspection, VerifyReport,
 };
 use crate::validation::{
-    EXIT_EXPERIMENT_VERIFICATION_FAILED, EXIT_IO, EXIT_OK, MAX_DOCUMENT_BYTES, validate_file,
+    EXIT_CAPTURE_COMPARISON_FAILED, EXIT_EXPERIMENT_VERIFICATION_FAILED, EXIT_IO, EXIT_OK,
+    MAX_DOCUMENT_BYTES, validate_file,
 };
 use clap::{Parser, Subcommand, ValueEnum};
 use serde::Serialize;
@@ -96,6 +100,37 @@ enum Command {
     Store {
         #[command(subcommand)]
         command: StoreCommand,
+    },
+
+    /// Validate or compare two independently captured telemetry stages
+    Capture {
+        #[command(subcommand)]
+        command: CaptureCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum CaptureCommand {
+    /// Strictly validate a two-stage capture bundle and its referenced evidence
+    Validate {
+        /// Path to the capture bundle JSON file
+        #[arg(value_name = "BUNDLE")]
+        bundle: PathBuf,
+
+        /// Output format
+        #[arg(long, value_enum, default_value_t = OutputFormat::Text)]
+        format: OutputFormat,
+    },
+
+    /// Compare two verified capture stages using explicit links and a closed contract
+    Compare {
+        /// Path to the capture bundle JSON file
+        #[arg(value_name = "BUNDLE")]
+        bundle: PathBuf,
+
+        /// Output format
+        #[arg(long, value_enum, default_value_t = OutputFormat::Text)]
+        format: OutputFormat,
     },
 }
 
@@ -302,8 +337,17 @@ where
                 Ok(()) => EXIT_OK,
                 Err(error) if error.kind() == io::ErrorKind::BrokenPipe => EXIT_OK,
                 Err(error) => {
-                    let _ = write_stdout_failure(stderr, &error);
-                    EXIT_IO
+                    if let Some(exit_code) = capture_render_error_exit(&error) {
+                        let _ = write_validation_error(
+                            stderr,
+                            "CAPTURE_COMPARISON_FAILED",
+                            &error.to_string(),
+                        );
+                        exit_code
+                    } else {
+                        let _ = write_stdout_failure(stderr, &error);
+                        EXIT_IO
+                    }
                 }
             },
             Err(error) => {
@@ -336,6 +380,7 @@ where
         ),
         Command::Experiment { command } => run_experiment_command(stdout, stderr, command),
         Command::Store { command } => run_store_command(stdout, stderr, command),
+        Command::Capture { command } => run_capture_command(stdout, stderr, command),
     }
 }
 
@@ -1964,6 +2009,419 @@ fn run_verify_replay_command(
     write_rendered_output(stdout, stderr, exit_code, &rendered)
 }
 
+#[derive(Debug)]
+struct CaptureReportTooLarge;
+
+impl std::fmt::Display for CaptureReportTooLarge {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("rendered capture report exceeds size limit")
+    }
+}
+
+impl std::error::Error for CaptureReportTooLarge {}
+
+fn capture_render_error_exit(error: &io::Error) -> Option<u8> {
+    error
+        .get_ref()
+        .is_some_and(|inner| inner.is::<CaptureReportTooLarge>())
+        .then_some(EXIT_CAPTURE_COMPARISON_FAILED)
+}
+
+fn run_capture_command(
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+    command: CaptureCommand,
+) -> u8 {
+    let (result, format) = match command {
+        CaptureCommand::Validate { bundle, format } => (
+            validate_capture_bundle(&bundle)
+                .map(|report| CaptureOutcome::Validation(Box::new(report))),
+            format,
+        ),
+        CaptureCommand::Compare { bundle, format } => (
+            compare_capture_bundle(&bundle).map(|report| CaptureOutcome::Compare(Box::new(report))),
+            format,
+        ),
+    };
+    match result {
+        Ok(outcome) => {
+            let rendered = match outcome {
+                CaptureOutcome::Validation(report) => {
+                    render_capture_validation_report(format, &report)
+                }
+                CaptureOutcome::Compare(report) => render_capture_compare_report(format, &report),
+            };
+            match rendered {
+                Ok(rendered) => write_rendered_output(stdout, stderr, EXIT_OK, &rendered),
+                Err(error) => {
+                    let _ = write_stdout_failure(stderr, &error);
+                    EXIT_IO
+                }
+            }
+        }
+        Err(error) => {
+            let exit_code = error.exit_code();
+            let _ = write_validation_error(stderr, error.code(), &error.to_string());
+            exit_code
+        }
+    }
+}
+
+enum CaptureOutcome {
+    Validation(Box<CaptureValidationReport>),
+    Compare(Box<CaptureCompareReport>),
+}
+
+fn render_capture_stage_summary_text(
+    rendered: &mut String,
+    label: &str,
+    stage: &crate::capture::CaptureStageSummary,
+) -> io::Result<()> {
+    use std::fmt::Write as _;
+    writeln!(rendered, "{label}:").map_err(io::Error::other)?;
+    writeln!(
+        rendered,
+        "  stage_id: {}",
+        sanitize_report_text(&stage.stage_id)
+    )
+    .map_err(io::Error::other)?;
+    writeln!(
+        rendered,
+        "  ingestion_id: {}",
+        sanitize_report_text(&stage.ingestion_id)
+    )
+    .map_err(io::Error::other)?;
+    writeln!(
+        rendered,
+        "  verification_level: {}",
+        sanitize_report_text(&stage.verification_level)
+    )
+    .map_err(io::Error::other)?;
+    writeln!(
+        rendered,
+        "  ingestion_state: {}",
+        sanitize_report_text(&stage.ingestion_state)
+    )
+    .map_err(io::Error::other)?;
+    writeln!(
+        rendered,
+        "  source_contract: {}",
+        stage
+            .source_contract
+            .as_deref()
+            .map(sanitize_report_text)
+            .as_deref()
+            .unwrap_or("none")
+    )
+    .map_err(io::Error::other)?;
+    writeln!(
+        rendered,
+        "  full_source_hash: {}",
+        stage
+            .full_source_hash
+            .as_deref()
+            .map(sanitize_report_text)
+            .as_deref()
+            .unwrap_or("none")
+    )
+    .map_err(io::Error::other)?;
+    writeln!(
+        rendered,
+        "  input_evidence_hash: {}",
+        sanitize_report_text(&stage.input_evidence_hash)
+    )
+    .map_err(io::Error::other)?;
+    writeln!(rendered, "  total_bytes: {}", stage.total_bytes).map_err(io::Error::other)?;
+    writeln!(rendered, "  record_count: {}", stage.record_count).map_err(io::Error::other)?;
+    writeln!(rendered, "  empty_line_count: {}", stage.empty_line_count)
+        .map_err(io::Error::other)?;
+    Ok(())
+}
+
+fn render_capture_limits(rendered: &mut String, limitations: &[String]) -> io::Result<()> {
+    use std::fmt::Write as _;
+    writeln!(rendered, "limitations:").map_err(io::Error::other)?;
+    for limitation in limitations {
+        writeln!(rendered, "  - {}", sanitize_report_text(limitation)).map_err(io::Error::other)?;
+    }
+    Ok(())
+}
+
+fn render_capture_validation_report(
+    format: OutputFormat,
+    report: &CaptureValidationReport,
+) -> io::Result<String> {
+    use std::fmt::Write as _;
+    match format {
+        OutputFormat::Json => {
+            let mut rendered = serde_json::to_string(report).map_err(io::Error::other)?;
+            rendered.push('\n');
+            Ok(rendered)
+        }
+        OutputFormat::Text => {
+            let mut rendered = String::new();
+            writeln!(rendered, "report_contract: {}", report.report_contract)
+                .map_err(io::Error::other)?;
+            writeln!(rendered, "status: {}", sanitize_report_text(&report.status))
+                .map_err(io::Error::other)?;
+            writeln!(
+                rendered,
+                "bundle_id: {}",
+                sanitize_report_text(&report.bundle_id)
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                rendered,
+                "bundle_hash: {}",
+                sanitize_report_text(&report.bundle_hash)
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                rendered,
+                "contract_version: {}",
+                sanitize_report_text(&report.contract_version)
+            )
+            .map_err(io::Error::other)?;
+            render_capture_stage_summary_text(&mut rendered, "stage_a", &report.stage_a)?;
+            render_capture_stage_summary_text(&mut rendered, "stage_b", &report.stage_b)?;
+            writeln!(rendered, "link_declarations: {}", report.link_declarations)
+                .map_err(io::Error::other)?;
+            writeln!(rendered, "unique_link_keys: {}", report.unique_link_keys)
+                .map_err(io::Error::other)?;
+            writeln!(rendered, "unambiguous_links: {}", report.unambiguous_links)
+                .map_err(io::Error::other)?;
+            writeln!(rendered, "ambiguous_links: {}", report.ambiguous_links)
+                .map_err(io::Error::other)?;
+            writeln!(rendered, "rule_count: {}", report.rule_count).map_err(io::Error::other)?;
+            render_capture_limits(&mut rendered, &report.limitations)?;
+            if rendered.len() > crate::capture::MAX_CAPTURE_REPORT_BYTES {
+                return Err(io::Error::other(CaptureReportTooLarge));
+            }
+            Ok(rendered)
+        }
+    }
+}
+
+fn render_capture_compare_report(
+    format: OutputFormat,
+    report: &CaptureCompareReport,
+) -> io::Result<String> {
+    use std::fmt::Write as _;
+    match format {
+        OutputFormat::Json => {
+            let mut rendered = serde_json::to_string(report).map_err(io::Error::other)?;
+            rendered.push('\n');
+            Ok(rendered)
+        }
+        OutputFormat::Text => {
+            let mut rendered = String::new();
+            writeln!(rendered, "report_contract: {}", report.report_contract)
+                .map_err(io::Error::other)?;
+            writeln!(rendered, "status: {}", sanitize_report_text(&report.status))
+                .map_err(io::Error::other)?;
+            for (label, value) in [
+                ("bundle_id", report.bundle_id.as_str()),
+                ("bundle_hash", report.bundle_hash.as_str()),
+                ("contract_version", report.contract_version.as_str()),
+            ] {
+                writeln!(rendered, "{label}: {}", sanitize_report_text(value))
+                    .map_err(io::Error::other)?;
+            }
+            render_capture_stage_summary_text(&mut rendered, "stage_a", &report.stage_a)?;
+            render_capture_stage_summary_text(&mut rendered, "stage_b", &report.stage_b)?;
+            writeln!(rendered, "counts:").map_err(io::Error::other)?;
+            for (label, value) in [
+                ("link_declarations", report.counts.link_declarations),
+                ("unique_link_keys", report.counts.unique_link_keys),
+                ("unambiguous_links", report.counts.unambiguous_links),
+                ("ambiguous_links", report.counts.ambiguous_links),
+            ] {
+                writeln!(rendered, "  {label}: {value}").map_err(io::Error::other)?;
+            }
+            for (label, counts) in [
+                ("stage_a_statuses", &report.counts.stage_a_statuses),
+                ("stage_b_statuses", &report.counts.stage_b_statuses),
+            ] {
+                writeln!(rendered, "  {label}:").map_err(io::Error::other)?;
+                for (status, value) in [
+                    ("matched_unchanged", counts.matched_unchanged),
+                    (
+                        "matched_representation_only",
+                        counts.matched_representation_only,
+                    ),
+                    ("matched_expected_change", counts.matched_expected_change),
+                    (
+                        "matched_unexpected_change",
+                        counts.matched_unexpected_change,
+                    ),
+                    ("matched_unknown", counts.matched_unknown),
+                    ("unsupported", counts.unsupported),
+                    ("unlinked_stage_a", counts.unlinked_stage_a),
+                    ("unlinked_stage_b", counts.unlinked_stage_b),
+                    ("ambiguous", counts.ambiguous),
+                ] {
+                    writeln!(rendered, "    {status}: {value}").map_err(io::Error::other)?;
+                }
+            }
+            writeln!(rendered, "byte_comparison:").map_err(io::Error::other)?;
+            for (label, value) in [
+                (
+                    "linked_pairs_compared",
+                    report.byte_comparison.linked_pairs_compared,
+                ),
+                (
+                    "payload_byte_identical_pairs",
+                    report.byte_comparison.payload_byte_identical_pairs,
+                ),
+                (
+                    "payload_byte_different_pairs",
+                    report.byte_comparison.payload_byte_different_pairs,
+                ),
+                (
+                    "payload_byte_difference_count",
+                    report.byte_comparison.payload_byte_difference_count,
+                ),
+                (
+                    "terminator_identical_pairs",
+                    report.byte_comparison.terminator_identical_pairs,
+                ),
+                (
+                    "terminator_different_pairs",
+                    report.byte_comparison.terminator_different_pairs,
+                ),
+                (
+                    "structural_equal_pairs",
+                    report.byte_comparison.structural_equal_pairs,
+                ),
+                (
+                    "structural_different_pairs",
+                    report.byte_comparison.structural_different_pairs,
+                ),
+                (
+                    "representation_only_pairs",
+                    report.byte_comparison.representation_only_pairs,
+                ),
+                (
+                    "structural_difference_count",
+                    report.byte_comparison.structural_difference_count,
+                ),
+            ] {
+                writeln!(rendered, "  {label}: {value}").map_err(io::Error::other)?;
+            }
+            writeln!(
+                rendered,
+                "  empty_line_count_equal: {}",
+                report.byte_comparison.empty_line_count_equal
+            )
+            .map_err(io::Error::other)?;
+            writeln!(rendered, "contract_statuses:").map_err(io::Error::other)?;
+            for (label, value) in [
+                (
+                    "declared_and_satisfied",
+                    report.contract_statuses.declared_and_satisfied,
+                ),
+                (
+                    "declared_but_violated",
+                    report.contract_statuses.declared_but_violated,
+                ),
+                (
+                    "undeclared_change",
+                    report.contract_statuses.undeclared_change,
+                ),
+                ("unknown", report.contract_statuses.unknown),
+                ("unsupported", report.contract_statuses.unsupported),
+            ] {
+                writeln!(rendered, "  {label}: {value}").map_err(io::Error::other)?;
+            }
+            writeln!(rendered, "earliest_observed_boundary:").map_err(io::Error::other)?;
+            if let Some(boundary) = &report.earliest_observed_boundary {
+                writeln!(
+                    rendered,
+                    "  boundary: {}",
+                    sanitize_report_text(&boundary.boundary)
+                )
+                .map_err(io::Error::other)?;
+                writeln!(
+                    rendered,
+                    "  stage_a_record_index: {}",
+                    boundary.stage_a_record_index
+                )
+                .map_err(io::Error::other)?;
+                writeln!(
+                    rendered,
+                    "  stage_b_record_index: {}",
+                    boundary.stage_b_record_index
+                )
+                .map_err(io::Error::other)?;
+                writeln!(
+                    rendered,
+                    "  classification: {}",
+                    sanitize_report_text(&boundary.classification)
+                )
+                .map_err(io::Error::other)?;
+            } else {
+                writeln!(rendered, "  (none)").map_err(io::Error::other)?;
+            }
+            writeln!(
+                rendered,
+                "findings_truncated: {}",
+                report.findings_truncated
+            )
+            .map_err(io::Error::other)?;
+            writeln!(rendered, "findings:").map_err(io::Error::other)?;
+            for finding in &report.findings {
+                writeln!(
+                    rendered,
+                    "  - a={} b={} rule={} op={} status={} reason={} pointer={}{} related_pointer={} before_type={} after_type={} before_length={} after_length={}",
+                    finding.stage_a_record_index,
+                    finding.stage_b_record_index,
+                    finding.rule_id.as_deref().map(sanitize_report_text).as_deref().unwrap_or("none"),
+                    sanitize_report_text(&finding.op),
+                    sanitize_report_text(&finding.status),
+                    sanitize_report_text(&finding.reason_code),
+                    sanitize_report_text(&finding.pointer),
+                    if finding.pointer_truncated { " (truncated)" } else { "" },
+                    finding.related_pointer.as_deref().map(sanitize_report_text).as_deref().unwrap_or("none"),
+                    finding.before_type.as_deref().unwrap_or("none"),
+                    finding.after_type.as_deref().unwrap_or("none"),
+                    finding.before_length.map(|v| v.to_string()).as_deref().unwrap_or("none"),
+                    finding.after_length.map(|v| v.to_string()).as_deref().unwrap_or("none"),
+                )
+                .map_err(io::Error::other)?;
+            }
+            writeln!(
+                rendered,
+                "record_details_truncated: {}",
+                report.record_details_truncated
+            )
+            .map_err(io::Error::other)?;
+            writeln!(rendered, "record_details:").map_err(io::Error::other)?;
+            for detail in &report.record_details {
+                writeln!(
+                    rendered,
+                    "  - classification={} a={} b={} reason={} payload_bytes_equal={} payload_byte_difference_count={} structural_equal={} structural_difference_count={} representation_only={} findings_count={}",
+                    sanitize_report_text(&detail.classification),
+                    detail.stage_a_record_index.map(|v| v.to_string()).as_deref().unwrap_or("none"),
+                    detail.stage_b_record_index.map(|v| v.to_string()).as_deref().unwrap_or("none"),
+                    detail.reason_code.as_deref().map(sanitize_report_text).as_deref().unwrap_or("none"),
+                    detail.payload_bytes_equal.map(|v| v.to_string()).as_deref().unwrap_or("none"),
+                    detail.payload_byte_difference_count.map(|v| v.to_string()).as_deref().unwrap_or("none"),
+                    detail.structural_equal.map(|v| v.to_string()).as_deref().unwrap_or("none"),
+                    detail.structural_difference_count.map(|v| v.to_string()).as_deref().unwrap_or("none"),
+                    detail.representation_only.map(|v| v.to_string()).as_deref().unwrap_or("none"),
+                    detail.findings_count,
+                )
+                .map_err(io::Error::other)?;
+            }
+            render_capture_limits(&mut rendered, &report.limitations)?;
+            if rendered.len() > crate::capture::MAX_CAPTURE_REPORT_BYTES {
+                return Err(io::Error::other(CaptureReportTooLarge));
+            }
+            Ok(rendered)
+        }
+    }
+}
+
 fn write_rendered_output(
     stdout: &mut impl Write,
     stderr: &mut impl Write,
@@ -2576,5 +3034,62 @@ mod tests {
             String::from_utf8_lossy(&stdout.bytes)
         );
         assert!(String::from_utf8_lossy(&stderr).contains("error[IO_ERROR]"));
+    }
+
+    #[test]
+    fn capture_text_report_cap_maps_to_exit_33() {
+        let report = CaptureCompareReport {
+            report_contract: "aegis.capture.report/v1".to_owned(),
+            status: "compared".to_owned(),
+            bundle_id: "bnd_00000000000000000000000000000000".to_owned(),
+            bundle_hash: "blake3:00".to_owned(),
+            contract_version: "aegis.capture.contract/v1".to_owned(),
+            stage_a: crate::capture::CaptureStageSummary {
+                stage_id: "a".to_owned(),
+                ingestion_id: "ing_00000000000000000000000000000000".to_owned(),
+                verification_level: "modern_source_verified".to_owned(),
+                ingestion_state: "complete".to_owned(),
+                source_contract: Some("aegis.source.v1".to_owned()),
+                full_source_hash: None,
+                input_evidence_hash: "blake3:00".to_owned(),
+                total_bytes: 0,
+                record_count: 0,
+                empty_line_count: 0,
+            },
+            stage_b: crate::capture::CaptureStageSummary {
+                stage_id: "b".to_owned(),
+                ingestion_id: "ing_11111111111111111111111111111111".to_owned(),
+                verification_level: "modern_source_verified".to_owned(),
+                ingestion_state: "complete".to_owned(),
+                source_contract: Some("aegis.source.v1".to_owned()),
+                full_source_hash: None,
+                input_evidence_hash: "blake3:00".to_owned(),
+                total_bytes: 0,
+                record_count: 0,
+                empty_line_count: 0,
+            },
+            counts: crate::capture::CaptureCounts {
+                link_declarations: 0,
+                unique_link_keys: 0,
+                unambiguous_links: 0,
+                ambiguous_links: 0,
+                stage_a_statuses: Default::default(),
+                stage_b_statuses: Default::default(),
+            },
+            byte_comparison: Default::default(),
+            contract_statuses: Default::default(),
+            earliest_observed_boundary: None,
+            findings: Vec::new(),
+            findings_truncated: false,
+            record_details: Vec::new(),
+            record_details_truncated: false,
+            limitations: vec!["x".repeat(512); 10_000],
+        };
+        let error = render_capture_compare_report(OutputFormat::Text, &report)
+            .expect_err("text report cap must fail");
+        assert_eq!(
+            capture_render_error_exit(&error),
+            Some(EXIT_CAPTURE_COMPARISON_FAILED)
+        );
     }
 }

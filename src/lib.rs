@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod capture;
 pub mod cli;
 pub mod event;
 pub mod experiment;

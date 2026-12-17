@@ -1092,6 +1092,93 @@ pub(crate) fn open_read_only_connection(path: &Path) -> Result<Connection, Store
     Ok(conn)
 }
 
+fn encode_sqlite_uri_path(path: &Path) -> Option<String> {
+    let text = path.to_str()?;
+    let mut encoded = String::from("file:");
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~' | b'/') {
+            encoded.push(char::from(byte));
+        } else {
+            use std::fmt::Write as _;
+            let _ = write!(&mut encoded, "%{byte:02X}");
+        }
+    }
+    encoded.push_str("?mode=ro&immutable=1");
+    Some(encoded)
+}
+
+/// Read-only connection for clean, quiescent capture stores. Refuses stores
+/// with any existing SQLite WAL/SHM/journal sidecar before opening so the
+/// immutable read cannot ignore committed WAL state or mutate sidecars.
+pub(crate) fn open_read_only_capture_connection(path: &Path) -> Result<Connection, StoreError> {
+    match std::fs::metadata(path) {
+        Ok(metadata) if metadata.is_file() => {}
+        Ok(_) => {
+            return Err(StoreError::Io {
+                message: format!("store path is not a regular file: {}", path.display()),
+            });
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err(StoreError::NotInitialized {
+                message: format!("store does not exist: {}", path.display()),
+            });
+        }
+        Err(error) => {
+            return Err(StoreError::Io {
+                message: format!("cannot inspect store path '{}': {error}", path.display()),
+            });
+        }
+    }
+    let resolved = std::fs::canonicalize(path).map_err(|error| StoreError::Io {
+        message: format!(
+            "cannot resolve capture store path '{}': {error}",
+            path.display()
+        ),
+    })?;
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let mut sidecar = resolved.as_os_str().to_os_string();
+        sidecar.push(suffix);
+        let sidecar = PathBuf::from(sidecar);
+        match std::fs::metadata(&sidecar) {
+            Ok(_) => {
+                return Err(StoreError::Io {
+                    message: format!(
+                        "capture store has an active SQLite sidecar; close/checkpoint the store before capture comparison: {}",
+                        sidecar.display()
+                    ),
+                });
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(StoreError::Io {
+                    message: format!(
+                        "cannot inspect SQLite sidecar '{}': {error}",
+                        sidecar.display()
+                    ),
+                });
+            }
+        }
+    }
+    let Some(uri) = encode_sqlite_uri_path(&resolved) else {
+        return Err(StoreError::Io {
+            message: "capture store path is not valid UTF-8 for immutable SQLite URI".to_owned(),
+        });
+    };
+    let conn = Connection::open_with_flags(
+        uri,
+        OpenFlags::SQLITE_OPEN_READ_ONLY
+            | OpenFlags::SQLITE_OPEN_URI
+            | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|error| StoreError::io(format!("cannot open immutable store snapshot: {error}")))?;
+    conn.busy_timeout(Duration::from_secs(5))
+        .map_err(|error| StoreError::io(format!("cannot set busy timeout: {error}")))?;
+    conn.execute_batch("PRAGMA foreign_keys = ON;")
+        .map_err(|error| StoreError::io(format!("cannot configure read-only store: {error}")))?;
+    load_meta(&conn)?;
+    Ok(conn)
+}
+
 fn load_meta(conn: &Connection) -> Result<SchemaMeta, StoreError> {
     let meta = read_schema_header(conn)?;
     validate_schema_structure(conn, false)?;

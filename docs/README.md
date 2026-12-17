@@ -25,6 +25,19 @@ English is the primary language for current project documentation. Historical Ph
 - [Phase 5.6 Implementation Report](phase5/phase5-6-report.md) — observational `experiment compare` (Phase 5.5 integrity gate, streaming byte/framing/record/JSON Pointer comparison, provenance matching, conservative attribution)
 - [Phase 5.7 Implementation Report](phase5/phase5-7-report.md) — security hardening, deterministic property/adversarial tests, independent static audit remediation, release benchmarks and Phase 5 closure
 - [Phase 5 Benchmark Results](phase5/benchmark-results.json) — reproducible release-mode measurements (environment, workloads, repetitions, RSS/throughput; local observations)
+- [Phase 6.0 Research Final Report](phase6/research/phase6-0-final-report.md) — Detection Pipeline Diagnosis research/design only (CONDITIONAL GO for a narrow cross-stage semantic-integrity pilot; no Phase 6 implementation, schema or CLI)
+
+## Phase 6.0 research and design (research only; no implementation)
+
+- [Research final report](phase6/research/phase6-0-final-report.md) — verdict, conditions, primary direction, first slice, risks and limitations
+- [Problem definition](phase6/research/problem-definition.md) — precise gap and non-goals
+- [Competitive analysis](phase6/research/competitive-analysis.md) — observability, detection, schema/lineage, replay and evidence ecosystems
+- [Technical landscape](phase6/research/technical-landscape.md) — standards, identity, semantics and reproducibility constraints
+- [Architecture options](phase6/research/architecture-options.md) — sidecar bundles (recommended), storage-native graph, live adapters
+- [Detection impact analysis](phase6/research/detection-impact-analysis.md) — Direction B feasibility, Sigma/backend boundary and gate
+- [Threat model](phase6/research/threat-model.md) — consistency/integrity/authenticity/provenance/causality limits
+- [Benchmark and validation plan](phase6/research/benchmark-and-validation-plan.md) — oracle criteria, measurable validation, laptop feasibility
+- [Implementation roadmap](phase6/research/implementation-roadmap.md) — proposed narrow Phase 6.1 vertical slice and conditional detection track
 
 ## Phase 5 design, validation, engine, operations, run/publication, verification, comparison and closure (completed through Phase 5.7)
 
@@ -46,7 +59,7 @@ English is the primary language for current project documentation. Historical Ph
 - [Security Review](phase5/security-review.md)
 - [Test Matrix](phase5/test-matrix.md)
 - [Implementation Plan](phase5/implementation-plan.md)
-- ADRs: [ADR-0022: declarative fault experiment contract (accepted for design; Phase 5.1 contract validation implemented)](decisions/0022-declarative-fault-experiment-contract.md), [ADR-0023: provenance, verification and comparison (proposed; run/verify/compare implemented Phases 5.4–5.6, closure pending)](decisions/0023-experiment-provenance-verification-and-comparison.md)
+- ADRs: [ADR-0022: declarative fault experiment contract (accepted for design; Phase 5.1 contract validation implemented)](decisions/0022-declarative-fault-experiment-contract.md), [ADR-0023: provenance, verification and comparison (accepted at Phase 5.7 closure; run/verify/compare implemented Phases 5.4–5.6)](decisions/0023-experiment-provenance-verification-and-comparison.md)
 
 ## Phase 4 implementation (Phase 4.1 contracts, implemented)
 

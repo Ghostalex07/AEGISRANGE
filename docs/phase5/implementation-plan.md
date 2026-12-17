@@ -1,6 +1,6 @@
 # Phase 5 — Implementation Plan (Phases 5.1–5.7)
 
-**Status:** Phase 5.0.1 architecture decisions approved and closed (2026-12-15). **Phase 5.1 completed** ([phase5-1-report.md](phase5-1-report.md)); **Phase 5.2 completed** engine/writer infrastructure ([phase5-2-report.md](phase5-2-report.md)); **Phase 5.3 completed** all nine deterministic operation primitives ([phase5-3-report.md](phase5-3-report.md)); **Phase 5.4 completed** read-only evidence integration, `aegis experiment run`, manifests and publication ([phase5-4-report.md](phase5-4-report.md)); **Phase 5.5 completed** independent `aegis experiment verify` ([phase5-5-report.md](phase5-5-report.md)); **Phase 5.6 completed** observational `aegis experiment compare` and first-divergence attribution ([phase5-6-report.md](phase5-6-report.md)). Phase 5.7 hardening/benchmarks/closure remains unimplemented and gated. Each phase has explicit scope, non-goals, acceptance criteria, tests, security requirements, expected files, dependencies and exit criteria.
+**Status:** Phase 5.0.1 architecture decisions approved and closed (2026-12-15). **Phase 5.1 completed** ([phase5-1-report.md](phase5-1-report.md)); **Phase 5.2 completed** engine/writer infrastructure ([phase5-2-report.md](phase5-2-report.md)); **Phase 5.3 completed** all nine deterministic operation primitives ([phase5-3-report.md](phase5-3-report.md)); **Phase 5.4 completed** read-only evidence integration, `aegis experiment run`, manifests and publication ([phase5-4-report.md](phase5-4-report.md)); **Phase 5.5 completed** independent `aegis experiment verify` ([phase5-5-report.md](phase5-5-report.md)); **Phase 5.6 completed** observational `aegis experiment compare` and first-divergence attribution ([phase5-6-report.md](phase5-6-report.md)); **Phase 5.7 completed** security hardening, deterministic property/adversarial tests, reproducible release benchmarks, documentation consolidation and formal closure ([phase5-7-report.md](phase5-7-report.md)). Phase 5 is closed; Phase 6 has not started. Each phase has explicit scope, non-goals, acceptance criteria, tests, security requirements, expected files, dependencies and exit criteria.
 
 ## Global constraints (all phases)
 
@@ -109,17 +109,19 @@
 
 ## Phase 5.7 — Security hardening, performance, documentation and closure
 
+**Status: completed** (see [phase5-7-report.md](phase5-7-report.md); full Phase 5 static audit and remediations, deterministic in-tree property/adversarial regression suite, reproducible release benchmarks with recorded environment/results, documentation consolidation and ADR-0023 acceptance; 11 new tests, 387 total; Phase 6 not started).
+
 **Scope:** Adversarial/property test completion (malformed/fuzz-like bounded inputs, resource limits, symlink/FIFO/device/temp/spool cleanup, snapshot concurrency, publication failure injection, legacy/immutability); release benchmarks with real environment/results (no invented numbers) covering empty/one/1000/100k/max record/multi-step/duplicate/legacy/baseline; README/README.es/AGENTS/docs index and ADR-0022/0023 acceptance after review; documentation consistency; independent-style review/audit readiness; final Phase 5 report/validation.
 
 **Non-goals:** No Phase 6 diagnosis/assertions, no Sigma/detection engine, no network/UI/cloud, no schema migration, no external signing, no production-readiness claim.
 
-**Expected files:** tests/hardening/property additions, `scripts/benchmark_phase5.py` + recorded raw results/report (if benchmarks implemented), README/README.es/docs/index/ADR updates, `docs/phase5/p5-7-report.md`/closure report; no production feature scope creep.
+**Expected/actual files:** `tests/phase5_hardening.rs` (property/adversarial/limit/FIFO tests), regression additions in `tests/experiment_compare_api.rs` and `src/experiment_manifest.rs`, hardening edits in `src/store.rs`, `src/experiment_contract.rs`, `src/experiment_manifest.rs`, `src/transform.rs`, `src/experiment_compare.rs`, `src/experiment_verify.rs`, `src/experiment.rs`, `src/publication.rs`, `src/cli.rs`, `scripts/benchmark_phase5.py`, `examples/bench_phase5_engine.rs`, `docs/phase5/benchmark-results.json`, `docs/phase5/phase5-7-report.md`, README/README.es/AGENTS/SECURITY/docs index and ADR updates; no production feature scope creep.
 
 **Tests/acceptance:** full P0/P1 suite; property/adversarial coverage evidence; existing 243 tests preserved; full gates; real benchmark environment/method/results recorded; docs accurate/links valid/no claims beyond evidence; review/audit findings addressed or documented.
 
 **Security:** no unsafe/new prod dependency/schema migration; no unresolved critical/high findings; accepted limits documented (AUDIT3-009, operator-trusted parents/TOCTOU, manifest-last not atomic two-file, no signatures, plaintext spool/temp).
 
-**Dependencies:** P5.1–P5.6. **Exit criteria:** Phase 5 implementation complete, tests/CI green when authorized, documentation/ADRs accepted and report delivered; no implementation of Phase 6 started.
+**Dependencies:** P5.1–P5.6. **Exit criteria met:** Phase 5 implementation reviewed/hardened, property/adversarial/benchmark evidence recorded, all local gates/CI green, live documentation accurate, ADR-0023 Accepted, closure report delivered; no Phase 6 implementation started.
 
 ## Roadmap gates and effort ordering
 
@@ -129,4 +131,4 @@
 - Gate 5.4→5.5: publication failure/cleanup and store immutability proven; manifest generated.
 - Gate 5.5→5.6: independent verifier rejects every tampering class without mutation.
 - Gate 5.6→5.7: first-divergence attribution deterministic/bounded.
-- Gate 5.7→Phase 6: hardening/benchmarks/docs review complete; explicitly authorize Phase 6 (diagnosis) separately.
+- Gate 5.7→Phase 6: **complete** — hardening/benchmarks/docs review and closure evidence recorded; Phase 6 still requires separate explicit authorization and has not started.

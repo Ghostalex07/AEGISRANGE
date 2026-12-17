@@ -450,6 +450,15 @@ impl ExperimentAtomicNewFile {
         Ok((output, manifest))
     }
 
+    fn random_temp_suffix() -> Option<u64> {
+        use std::io::Read as _;
+        File::open("/dev/urandom").ok().and_then(|mut file| {
+            let mut bytes = [0u8; 8];
+            file.read_exact(&mut bytes).ok()?;
+            Some(u64::from_ne_bytes(bytes))
+        })
+    }
+
     fn create_labeled(
         target: &Path,
         label: &'static str,
@@ -464,8 +473,12 @@ impl ExperimentAtomicNewFile {
         let mut base_temp = OsString::from(".");
         base_temp.push(&file_name);
         base_temp.push(".aegis-tmp");
+        let random = Self::random_temp_suffix();
         for attempt in 0..1000u32 {
             let mut name = base_temp.clone();
+            if let Some(random) = random {
+                name.push(format!("-{random:016x}"));
+            }
             if attempt > 0 {
                 name.push(format!("-{attempt}"));
             }

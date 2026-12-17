@@ -856,7 +856,7 @@ fn push_issue_once(issues: &mut Vec<VerifyIssue>, code: &str, message: impl Into
     }
 }
 
-fn self_consistency_issues(parsed: &ParsedManifest) -> Vec<VerifyIssue> {
+pub(crate) fn self_consistency_issues(parsed: &ParsedManifest) -> Vec<VerifyIssue> {
     let mut issues = Vec::new();
     let recomputed_definition_hash = experiment_definition_hash(&parsed.definition_canonical_bytes);
     let recomputed_experiment_id = experiment_id(&recomputed_definition_hash);

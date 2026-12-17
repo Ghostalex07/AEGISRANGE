@@ -3,8 +3,8 @@ use crate::experiment_contract::{
 };
 use crate::experiment_verify::{
     ExperimentVerifyError, ExperimentVerifyReport, ParsedManifest, PrivateSpoolDir, VerifyIssue,
-    equivalent_path, parse_manifest_bytes, read_manifest_file, store_sidecars,
-    verify_experiment_parsed,
+    equivalent_path, parse_manifest_bytes, read_manifest_file, self_consistency_issues,
+    store_sidecars, verify_experiment_parsed,
 };
 use crate::hashing::{ExperimentStreamHasher, payload_hash};
 use crate::jsonl::Terminator;
@@ -1271,6 +1271,55 @@ fn field_candidates(
     candidates
 }
 
+fn field_last_candidates(
+    definition: &ExperimentDefinition,
+    trace_record: &TraceRecord,
+    pointer: &str,
+) -> Vec<StepAttribution> {
+    let effective = trace_record.applied_steps_mask & trace_record.payload_change_steps_mask;
+    let mut candidates = Vec::new();
+    for (index, transformation) in definition.transformations().iter().enumerate() {
+        let step_index = match u64::try_from(index) {
+            Ok(value) if value < 64 => value,
+            _ => continue,
+        };
+        if effective & (1u64 << step_index) == 0 {
+            continue;
+        }
+        let matches = match transformation {
+            Transformation::RemoveField {
+                pointer: target, ..
+            } => target == pointer,
+            Transformation::AddField {
+                pointer: target, ..
+            } => target == pointer,
+            Transformation::RenameField { from, to, .. } => {
+                is_ancestor_pointer(from, pointer) || is_ancestor_pointer(to, pointer)
+            }
+            Transformation::ReplaceValue {
+                pointer: target, ..
+            } => is_ancestor_pointer(target, pointer),
+            Transformation::TruncateString {
+                pointer: target, ..
+            }
+            | Transformation::ShiftTimestamp {
+                pointer: target, ..
+            } => target == pointer,
+            Transformation::DropRecord { .. }
+            | Transformation::DuplicateRecord { .. }
+            | Transformation::ReorderRecords { .. } => false,
+        };
+        if matches {
+            candidates.push(StepAttribution {
+                step_index,
+                transform_id: transformation.id().to_owned(),
+                op: transformation.op().to_owned(),
+            });
+        }
+    }
+    candidates
+}
+
 fn has_effective_pointer_op(
     definition: &ExperimentDefinition,
     trace_record: &TraceRecord,
@@ -1345,7 +1394,9 @@ fn attribution_for_field(
         .min_by_key(|candidate| candidate.step_index)
         .cloned()
         .or_else(|| earliest_attr_for_mask(parsed, trace_record.observable_steps_mask));
-    let last_affecting = attr_from_application(parsed, trace_record);
+    let last_affecting = field_last_candidates(definition, trace_record, pointer)
+        .into_iter()
+        .max_by_key(|candidate| candidate.step_index);
     if candidates.len() == 1 {
         let responsible = candidates[0].clone();
         return AttributionReport::proven(first_observed, responsible, last_affecting);
@@ -1431,23 +1482,10 @@ fn bounded_pointer(pointer: &str) -> (String, bool) {
     (format!("{}...", &pointer[..end]), true)
 }
 
-fn looks_rfc3339_utc(text: &str) -> bool {
+fn looks_rfc3339_timestamp(text: &str) -> bool {
     let bytes = text.as_bytes();
-    let base_len = 20usize;
-    if bytes.len() < base_len || bytes.last() != Some(&b'Z') {
+    if bytes.len() < 20 {
         return false;
-    }
-    if bytes.len() > base_len {
-        // Strict supported shape: exactly 1-9 fractional digits before Z.
-        if bytes[base_len - 1] != b'.' {
-            return false;
-        }
-        let fraction = &bytes[base_len..bytes.len() - 1];
-        if fraction.is_empty() || fraction.len() > 9 || !fraction.iter().all(u8::is_ascii_digit) {
-            return false;
-        }
-        // Rebuild bytes without fraction positions for fixed fields below; all fixed
-        // fields are before the optional decimal point.
     }
     if bytes[4] != b'-'
         || bytes[7] != b'-'
@@ -1462,7 +1500,108 @@ fn looks_rfc3339_utc(text: &str) -> bool {
             return false;
         }
     }
-    true
+    let two = |offset: usize| -> Option<u32> {
+        let slice = bytes.get(offset..offset + 2)?;
+        if slice.iter().all(u8::is_ascii_digit) {
+            Some(u32::from(slice[0] - b'0') * 10 + u32::from(slice[1] - b'0'))
+        } else {
+            None
+        }
+    };
+    let year = std::str::from_utf8(&bytes[0..4])
+        .ok()
+        .and_then(|value| value.parse::<u32>().ok());
+    let month = two(5);
+    let day = two(8);
+    let hour = two(11);
+    let minute = two(14);
+    let second = two(17);
+    let valid_fields = year.is_some_and(|year| (1..=9999).contains(&year))
+        && month.is_some_and(|month| (1..=12).contains(&month))
+        && day.is_some_and(|day| (1..=31).contains(&day))
+        && hour.is_some_and(|hour| hour <= 23)
+        && minute.is_some_and(|minute| minute <= 59)
+        && second.is_some_and(|second| second <= 59);
+    if !valid_fields {
+        return false;
+    }
+    let mut position = 19usize;
+    if bytes.get(position) == Some(&b'.') {
+        position += 1;
+        let start = position;
+        while position < bytes.len() && bytes[position].is_ascii_digit() {
+            position += 1;
+        }
+        let width = position - start;
+        if !(1..=9).contains(&width) {
+            return false;
+        }
+    }
+    match bytes.get(position).copied() {
+        Some(b'Z') => position += 1,
+        Some(sign @ (b'+' | b'-')) => {
+            if position + 6 != bytes.len() || bytes[position + 3] != b':' {
+                return false;
+            }
+            let offset_hour = two(position + 1);
+            let offset_minute = two(position + 4);
+            if offset_hour.is_none_or(|hour| hour > 23)
+                || offset_minute.is_none_or(|minute| minute > 59)
+            {
+                return false;
+            }
+            if sign == b'-' && offset_hour == Some(0) && offset_minute == Some(0) {
+                return false;
+            }
+            position += 6;
+        }
+        _ => return false,
+    }
+    position == bytes.len()
+}
+
+fn last_effective_pointer_op<'a>(
+    definition: &'a ExperimentDefinition,
+    trace_record: &TraceRecord,
+    pointer: &str,
+) -> Option<&'a str> {
+    let effective = trace_record.applied_steps_mask & trace_record.payload_change_steps_mask;
+    definition
+        .transformations()
+        .iter()
+        .enumerate()
+        .filter_map(|(index, transformation)| {
+            let step_index = u64::try_from(index).ok()?;
+            if step_index >= 64 || effective & (1u64 << step_index) == 0 {
+                return None;
+            }
+            let matches = match transformation {
+                Transformation::RemoveField {
+                    pointer: target, ..
+                }
+                | Transformation::AddField {
+                    pointer: target, ..
+                } => target == pointer,
+                Transformation::RenameField { from, to, .. } => {
+                    is_ancestor_pointer(from, pointer) || is_ancestor_pointer(to, pointer)
+                }
+                Transformation::ReplaceValue {
+                    pointer: target, ..
+                } => is_ancestor_pointer(target, pointer),
+                Transformation::TruncateString {
+                    pointer: target, ..
+                }
+                | Transformation::ShiftTimestamp {
+                    pointer: target, ..
+                } => target == pointer,
+                Transformation::DropRecord { .. }
+                | Transformation::DuplicateRecord { .. }
+                | Transformation::ReorderRecords { .. } => false,
+            };
+            matches.then_some((step_index, transformation.op()))
+        })
+        .max_by_key(|(step_index, _)| *step_index)
+        .map(|(_, op)| op)
 }
 
 fn field_classification_for_change(
@@ -1476,14 +1615,17 @@ fn field_classification_for_change(
         return "type_changed";
     }
     if let (JsonValue::String(before_text), JsonValue::String(after_text)) = (before, after) {
-        if after_text.len() < before_text.len()
+        let last_op = last_effective_pointer_op(definition, trace_record, pointer);
+        if last_op == Some("truncate_string")
+            && after_text.len() < before_text.len()
             && before_text.as_bytes().starts_with(after_text.as_bytes())
             && has_effective_pointer_op(definition, trace_record, pointer, "truncate_string")
         {
             return "string_truncated";
         }
-        if looks_rfc3339_utc(before_text)
-            && looks_rfc3339_utc(after_text)
+        if last_op == Some("shift_timestamp")
+            && looks_rfc3339_timestamp(before_text)
+            && looks_rfc3339_timestamp(after_text)
             && has_effective_pointer_op(definition, trace_record, pointer, "shift_timestamp")
         {
             return "timestamp_shifted";
@@ -2469,6 +2611,16 @@ pub fn compare_experiment(
     let spool_dir = PrivateSpoolDir::create()?;
     let (derived_output_path, mut derived_output_file) = create_private_output(spool_dir.path())?;
 
+    // Reject cheap manifest self-consistency failures before opening evidence or
+    // running the trace pipeline, matching the verifier's fixed failure order.
+    if !self_consistency_issues(&parsed).is_empty() {
+        drop(derived_output_file);
+        let report = verify_experiment_parsed(&parsed, &derived_output_path, Some(store_path))?;
+        return Err(ExperimentCompareError::VerificationFailed {
+            report: Box::new(report),
+        });
+    }
+
     let (source, _, _) =
         ReplaySource::open_with_summary(store_path, &parsed.ingestion_id).map_err(phase4_error)?;
     let trace = execute_experiment_definition_with_trace(
@@ -2943,13 +3095,16 @@ mod tests {
         assert_eq!(escape_pointer_token("a~/b"), "a~0~1b");
         assert_eq!(join_pointer("", "a/b~c"), "/a~1b~0c");
         assert_eq!(join_pointer("/root", "x"), "/root/x");
-        assert!(looks_rfc3339_utc("2024-01-01T00:00:00Z"));
-        assert!(looks_rfc3339_utc("2024-01-01T00:00:00.123Z"));
-        assert!(looks_rfc3339_utc("2024-01-01T00:00:00.123456789Z"));
-        assert!(!looks_rfc3339_utc("2024-01-01t00:00:00Z"));
-        assert!(!looks_rfc3339_utc("2024-01-01T00:00:00garbageZ"));
-        assert!(!looks_rfc3339_utc("2024-01-01T00:00:00.1234567890Z"));
-        assert!(!looks_rfc3339_utc("not-a-timestamp"));
+        assert!(looks_rfc3339_timestamp("2024-01-01T00:00:00Z"));
+        assert!(looks_rfc3339_timestamp("2024-01-01T00:00:00.123Z"));
+        assert!(looks_rfc3339_timestamp("2024-01-01T00:00:00.123456789Z"));
+        assert!(looks_rfc3339_timestamp("2024-01-01T01:00:00+01:00"));
+        assert!(looks_rfc3339_timestamp("2024-01-01T00:00:00-05:30"));
+        assert!(!looks_rfc3339_timestamp("2024-01-01T00:00:00-00:00"));
+        assert!(!looks_rfc3339_timestamp("2024-01-01t00:00:00Z"));
+        assert!(!looks_rfc3339_timestamp("2024-01-01T00:00:00garbageZ"));
+        assert!(!looks_rfc3339_timestamp("2024-01-01T00:00:00.1234567890Z"));
+        assert!(!looks_rfc3339_timestamp("not-a-timestamp"));
     }
 
     #[test]

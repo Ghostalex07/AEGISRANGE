@@ -1066,6 +1066,22 @@ pub(crate) fn open_read_only_connection(path: &Path) -> Result<Connection, Store
             message: format!("store does not exist: {}", path.display()),
         });
     }
+    // Reject directories, FIFOs and device nodes before SQLite opens the path;
+    // opening a FIFO can block indefinitely. Symlinks to regular files remain
+    // allowed for read-only compatibility.
+    match std::fs::metadata(path) {
+        Ok(metadata) if metadata.is_file() => {}
+        Ok(_) => {
+            return Err(StoreError::Io {
+                message: format!("store path is not a regular file: {}", path.display()),
+            });
+        }
+        Err(error) => {
+            return Err(StoreError::Io {
+                message: format!("cannot inspect store path '{}': {error}", path.display()),
+            });
+        }
+    }
     let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(|error| StoreError::io(format!("cannot open store read-only: {error}")))?;
     conn.busy_timeout(Duration::from_secs(5))

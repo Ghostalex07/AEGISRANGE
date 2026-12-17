@@ -556,7 +556,7 @@ fn compare_record_and_field_attribution_proven_multiple_and_unknown() {
             .last_affecting_transformation
             .as_ref()
             .map(|s| s.transform_id.as_str()),
-        Some("M-1")
+        Some("M-0")
     );
     let field_b = report
         .field_change_details
@@ -605,7 +605,7 @@ fn compare_record_and_field_attribution_proven_multiple_and_unknown() {
             .last_affecting_transformation
             .as_ref()
             .map(|s| s.transform_id.as_str()),
-        Some("N-1")
+        Some("N-0")
     );
     let added = report
         .field_change_details
@@ -1259,5 +1259,101 @@ fn compare_duplicate_after_drop_and_modify_uses_fresh_copy_trace_state() {
             .as_ref()
             .map(|step| step.transform_id.as_str()),
         Some("D-1")
+    );
+}
+
+#[test]
+fn compare_rejects_self_inconsistent_manifest_before_trace_execution() {
+    let artifacts = make_artifacts(
+        b"{\"s\":\"x\"}\n",
+        r#"[{"id":"T-1","op":"replace_value","selector":{"kind":"all"},"pointer":"/s","value":"y"}]"#,
+    );
+    let path = artifacts.dir.path().join("self-inconsistent.json");
+    let mut value = read_value(&artifacts.manifest);
+    // Make the trace pipeline fail if it were executed (target /missing is absent)...
+    value["definition"]["transformations"][0]["pointer"] = json!("/missing");
+    recompute_definition_hashes(&mut value);
+    // ...while also making the manifest self-inconsistent structurally.
+    value["steps"][0]["step_index"] = json!(7);
+    recompute_manifest_hashes(&mut value);
+    write_value(&path, &value);
+    let error = compare_experiment(&artifacts.store, &path).expect_err("early gate failure");
+    assert_eq!(error.exit_code(), 30, "{error}");
+    let failure = error.to_failure_report();
+    assert!(
+        failure
+            .issues
+            .iter()
+            .any(|issue| issue.code == "STEP_INDEX_MISMATCH"),
+        "{:?}",
+        failure.issues
+    );
+    assert!(
+        !failure
+            .issues
+            .iter()
+            .any(|issue| issue.code == "TRANSFORM_TARGET_MISSING"),
+        "{:?}",
+        failure.issues
+    );
+}
+
+#[test]
+fn compare_classifies_offset_timestamp_shift_and_conservative_replace_composition() {
+    let offset_shift = make_artifacts(
+        b"{\"ts\":\"2024-01-01T01:00:00+01:00\"}\n",
+        r#"[{"id":"S-1","op":"shift_timestamp","selector":{"kind":"all"},"pointer":"/ts","delta_ms":1000}]"#,
+    );
+    let report = compare_experiment(&offset_shift.store, &offset_shift.manifest)
+        .expect("offset timestamp shift");
+    let field = report
+        .field_change_details
+        .iter()
+        .find(|detail| detail.pointer == "/ts")
+        .expect("timestamp field detail");
+    assert_eq!(field.classification, "timestamp_shifted");
+    assert_eq!(
+        field
+            .attribution
+            .first_responsible_transformation
+            .as_ref()
+            .map(|step| step.transform_id.as_str()),
+        Some("S-1")
+    );
+    assert_eq!(field.attribution.status, "proven");
+
+    let replace_after_truncate = make_artifacts(
+        b"{\"s\":\"abcdefgh\"}\n",
+        r#"[
+            {"id":"C-1","op":"truncate_string","selector":{"kind":"all"},"pointer":"/s","max_bytes":6},
+            {"id":"C-2","op":"replace_value","selector":{"kind":"all"},"pointer":"/s","value":"abc"}
+        ]"#,
+    );
+    let report = compare_experiment(
+        &replace_after_truncate.store,
+        &replace_after_truncate.manifest,
+    )
+    .expect("replace after truncate");
+    let field = report
+        .field_change_details
+        .iter()
+        .find(|detail| detail.pointer == "/s")
+        .expect("field detail");
+    assert_eq!(field.classification, "value_changed");
+    assert_eq!(
+        field
+            .attribution
+            .first_responsible_transformation
+            .as_ref()
+            .map(|step| step.transform_id.as_str()),
+        Some("C-2")
+    );
+    assert_eq!(
+        field
+            .attribution
+            .last_affecting_transformation
+            .as_ref()
+            .map(|step| step.transform_id.as_str()),
+        Some("C-2")
     );
 }

@@ -1374,6 +1374,14 @@ fn build_definition(root: &JsonValue) -> Result<ExperimentDefinition, Experiment
         transformations.push(parse_transformation(value, index, limits, &mut seen_ids)?);
     }
     let canonical_bytes = canonical_json_bytes(root)?;
+    if canonical_bytes.len() > MAX_EXPERIMENT_DEFINITION_BYTES {
+        return Err(invalid(
+            CODE_BODY_TOO_LARGE,
+            format!(
+                "canonical experiment definition exceeds maximum size of {MAX_EXPERIMENT_DEFINITION_BYTES} bytes"
+            ),
+        ));
+    }
     let definition_hash = experiment_definition_hash(&canonical_bytes);
     let experiment_id = experiment_id(&definition_hash);
     Ok(ExperimentDefinition {
@@ -1461,6 +1469,24 @@ fn file_error(path: &Path, error: io::Error) -> ExperimentDefinitionError {
     }
 }
 
+fn open_definition_nonblocking(path: &Path) -> io::Result<File> {
+    #[cfg(unix)]
+    {
+        use rustix::fs::{Mode, OFlags, open};
+        let fd = open(
+            path,
+            OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK,
+            Mode::empty(),
+        )
+        .map_err(|error| io::Error::other(error.to_string()))?;
+        Ok(File::from(fd))
+    }
+    #[cfg(not(unix))]
+    {
+        File::open(path)
+    }
+}
+
 fn read_definition_bounded(path: &Path) -> Result<Vec<u8>, ExperimentDefinitionError> {
     let metadata = std::fs::metadata(path).map_err(|error| file_error(path, error))?;
     if !metadata.is_file() {
@@ -1477,7 +1503,7 @@ fn read_definition_bounded(path: &Path) -> Result<Vec<u8>, ExperimentDefinitionE
             ),
         ));
     }
-    let file = File::open(path).map_err(|error| file_error(path, error))?;
+    let file = open_definition_nonblocking(path).map_err(|error| file_error(path, error))?;
     let opened_metadata = file
         .metadata()
         .map_err(|error| ExperimentDefinitionError::Io {

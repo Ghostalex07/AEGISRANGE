@@ -239,6 +239,8 @@ fn execute_source_to_writer<W: Write>(
             output_empty_line_count: step.output_empty_line_count,
         })
         .collect();
+    body.validate_semantic_invariants()
+        .map_err(ExperimentRunError::Manifest)?;
     let transformation_count = definition.transformation_count();
     let manifest = ExperimentManifest::from_body(body).map_err(ExperimentRunError::Manifest)?;
     let manifest_body = manifest.body();

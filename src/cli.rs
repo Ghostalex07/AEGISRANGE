@@ -2365,7 +2365,12 @@ fn write_success(
 }
 
 fn write_validation_error(stderr: &mut impl Write, code: &str, message: &str) -> io::Result<()> {
-    writeln!(stderr, "error[{code}]: {message}")?;
+    writeln!(
+        stderr,
+        "error[{}]: {}",
+        sanitize_report_text(code),
+        sanitize_report_text(message)
+    )?;
     stderr.flush()
 }
 

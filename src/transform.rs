@@ -874,6 +874,13 @@ impl<W: Write> DerivedWriter<W> {
                 "record payload must not be empty",
             ));
         }
+        if payload.iter().any(|byte| matches!(byte, b'\n' | b'\r')) {
+            return Err(TransformError::frame(
+                location.and_then(|loc| loc.source_record_index),
+                None,
+                "record payload must not contain raw CR or LF bytes",
+            ));
+        }
         let payload_len = u64::try_from(payload.len()).map_err(|_| {
             TransformError::output_limit(
                 OutputLimitKind::MaxOutputRecordBytes,
@@ -1040,9 +1047,25 @@ impl TempSpool {
                 directory.display()
             ))
         })?;
+        let random = {
+            use std::io::Read as _;
+            std::fs::File::open("/dev/urandom")
+                .ok()
+                .and_then(|mut file| {
+                    let mut bytes = [0u8; 8];
+                    file.read_exact(&mut bytes).ok()?;
+                    Some(u64::from_ne_bytes(bytes))
+                })
+        };
         for _ in 0..1_000u32 {
             let id = NEXT_SPOOL_ID.fetch_add(1, AtomicOrdering::Relaxed);
-            let path = directory.join(format!(".aegis-spool-{}-{id}.tmp", std::process::id()));
+            let path = match random {
+                Some(random) => directory.join(format!(
+                    ".aegis-spool-{}-{id}-{random:016x}.tmp",
+                    std::process::id()
+                )),
+                None => directory.join(format!(".aegis-spool-{}-{id}.tmp", std::process::id())),
+            };
             let mut options = OpenOptions::new();
             options.read(true).write(true).create_new(true);
             #[cfg(unix)]
@@ -1117,6 +1140,13 @@ impl TempSpool {
                         Some(record.record.lineage.source_record_index),
                         Some(record.record.lineage.source_line_number),
                         "spool record payload must not be empty",
+                    ));
+                }
+                if payload.iter().any(|byte| matches!(byte, b'\n' | b'\r')) {
+                    return Err(TransformError::frame(
+                        Some(record.record.lineage.source_record_index),
+                        Some(record.record.lineage.source_line_number),
+                        "record payload must not contain raw CR or LF bytes",
                     ));
                 }
                 let location = WriteLocation::from_record(self.record_count, &record.record);
@@ -2624,6 +2654,17 @@ fn decode_pointer(pointer: &str) -> Result<(Vec<String>, String), OperationFailu
     Ok((tokens, final_token))
 }
 
+fn display_pointer_token(token: &str) -> String {
+    let mut shown = String::new();
+    for character in token.chars().take(64) {
+        shown.extend(character.escape_default());
+    }
+    if token.chars().count() > 64 {
+        shown.push_str("...");
+    }
+    shown
+}
+
 fn parse_array_index(token: &str) -> Result<usize, OperationFailure> {
     let bytes = token.as_bytes();
     let malformed = bytes.is_empty()
@@ -2631,11 +2672,15 @@ fn parse_array_index(token: &str) -> Result<usize, OperationFailure> {
         || !bytes.iter().all(u8::is_ascii_digit);
     if malformed {
         return Err(OperationFailure::target_missing(format!(
-            "array index '{token}' is malformed"
+            "array index '{}' is malformed",
+            display_pointer_token(token)
         )));
     }
     token.parse::<usize>().map_err(|_| {
-        OperationFailure::target_missing(format!("array index '{token}' is out of range"))
+        OperationFailure::target_missing(format!(
+            "array index '{}' is out of range",
+            display_pointer_token(token)
+        ))
     })
 }
 
@@ -2650,7 +2695,8 @@ fn resolve_parent_mut<'a>(
         JsonValue::Object(object) => {
             let next = object.get_mut(first).ok_or_else(|| {
                 OperationFailure::target_missing(format!(
-                    "object member '{first}' does not exist on pointer path"
+                    "object member '{}' does not exist on pointer path",
+                    display_pointer_token(first)
                 ))
             })?;
             resolve_parent_mut(next, rest)
@@ -2659,7 +2705,8 @@ fn resolve_parent_mut<'a>(
             let index = parse_array_index(first)?;
             let next = items.get_mut(index).ok_or_else(|| {
                 OperationFailure::target_missing(format!(
-                    "array index {first} is out of range on pointer path"
+                    "array index {} is out of range on pointer path",
+                    display_pointer_token(first)
                 ))
             })?;
             resolve_parent_mut(next, rest)
@@ -2681,7 +2728,8 @@ fn resolve_parent_ref<'a>(
         JsonValue::Object(object) => {
             let next = object.get(first).ok_or_else(|| {
                 OperationFailure::target_missing(format!(
-                    "object member '{first}' does not exist on pointer path"
+                    "object member '{}' does not exist on pointer path",
+                    display_pointer_token(first)
                 ))
             })?;
             resolve_parent_ref(next, rest)
@@ -2690,7 +2738,8 @@ fn resolve_parent_ref<'a>(
             let index = parse_array_index(first)?;
             let next = items.get(index).ok_or_else(|| {
                 OperationFailure::target_missing(format!(
-                    "array index {first} is out of range on pointer path"
+                    "array index {} is out of range on pointer path",
+                    display_pointer_token(first)
                 ))
             })?;
             resolve_parent_ref(next, rest)
@@ -3107,15 +3156,24 @@ fn apply_reorder_records(
     for (&slot, &source_index) in slots.iter().zip(order.iter()) {
         slot_to_source.insert(slot, source_index);
     }
-    let mut record_offsets =
-        Vec::with_capacity(usize::try_from(context.record_count).map_err(|_| {
+    let mut record_offsets: Vec<u64> = Vec::new();
+    record_offsets
+        .try_reserve_exact(usize::try_from(context.record_count).map_err(|_| {
             context.error(
                 None,
                 None,
                 CODE_INTERNAL_STATE,
                 "record count cannot be represented for reorder",
             )
-        })?);
+        })?)
+        .map_err(|_| {
+            context.error(
+                None,
+                None,
+                CODE_INTERNAL_STATE,
+                "record offset index capacity unavailable for reorder",
+            )
+        })?;
     {
         let mut reader = input.reader()?;
         loop {

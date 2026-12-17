@@ -22,9 +22,11 @@ English is the primary language for current project documentation. Historical Ph
 - [Phase 5.3 Implementation Report](phase5/phase5-3-report.md) — all nine v1 operation semantics and library-only pipeline
 - [Phase 5.4 Implementation Report](phase5/phase5-4-report.md) — read-only evidence run CLI, canonical manifest and manifest-last publication
 - [Phase 5.5 Implementation Report](phase5/phase5-5-report.md) — independent `experiment verify` (strict parser, hash/ID recomputation, streaming output verification, optional read-only store provenance/reexecution)
-- [Phase 5.6 Implementation Report](phase5/phase5-6-report.md) — observational `experiment compare` (Phase 5.5 integrity gate, streaming byte/framing/record/JSON Pointer comparison, provenance matching, conservative attribution; no Phase 5.7 closure)
+- [Phase 5.6 Implementation Report](phase5/phase5-6-report.md) — observational `experiment compare` (Phase 5.5 integrity gate, streaming byte/framing/record/JSON Pointer comparison, provenance matching, conservative attribution)
+- [Phase 5.7 Implementation Report](phase5/phase5-7-report.md) — security hardening, deterministic property/adversarial tests, independent static audit remediation, release benchmarks and Phase 5 closure
+- [Phase 5 Benchmark Results](phase5/benchmark-results.json) — reproducible release-mode measurements (environment, workloads, repetitions, RSS/throughput; local observations)
 
-## Phase 5 design, validation, engine, operations, run/publication, verification and comparison (implemented through Phase 5.6; Phase 5.7 pending)
+## Phase 5 design, validation, engine, operations, run/publication, verification, comparison and closure (completed through Phase 5.7)
 
 - [Phase 5 Report](phase5/report.md) — architecture, taxonomy, provenance, comparison, security and roadmap
 - [Phase 5.1 Implementation Report](phase5/phase5-1-report.md) — `aegis experiment validate`, strict experiment definition contract, canonicalization/hash/ID
@@ -107,7 +109,7 @@ All ADRs live in [docs/decisions/](decisions/):
 - [ADR-0020](decisions/0020-explicit-legacy-migration-and-verification-hardening.md) — Phase 3.2.1 explicit legacy migration and verification hardening
 - [ADR-0021](decisions/0021-reconstruction-and-deterministic-replay.md) — Phase 4 deterministic reconstruction and stateless replay (accepted, implemented)
 - [ADR-0022](decisions/0022-declarative-fault-experiment-contract.md) — Phase 5 declarative fault experiment contract and external derived artifacts (accepted for design Phase 5.0.1; Phase 5.1 validation implemented)
-- [ADR-0023](decisions/0023-experiment-provenance-verification-and-comparison.md) — Phase 5 provenance, independent verification and first-divergence comparison (proposed; run/manifest creation implemented Phase 5.4; independent verification implemented Phase 5.5; comparison implemented Phase 5.6; closure pending Phase 5.7)
+- [ADR-0023](decisions/0023-experiment-provenance-verification-and-comparison.md) — Phase 5 provenance, independent verification and first-divergence comparison (**accepted at Phase 5.7 closure**; run/manifest Phase 5.4, verify Phase 5.5, compare Phase 5.6, hardened/benchmarked Phase 5.7)
 
 ## Ingestion
 
@@ -160,6 +162,7 @@ All ADRs live in [docs/decisions/](decisions/):
 - [Phase 4 independent audit](audits/phase4-independent-audit.md)
 - [Phase 4.1 independent re-audit](audits/phase4-1-independent-reaudit.md)
 - [Reproducible benchmark runner](../scripts/benchmark_phase4.py) and [raw results](phase4/benchmark-results.json)
+- [Phase 5 reproducible benchmark runner](../scripts/benchmark_phase5.py), [engine helper](../examples/bench_phase5_engine.rs) and [raw results](phase5/benchmark-results.json)
 - [Phase 1 technical audit](audits/PHASE1-TECHNICAL-AUDIT.md)
 - [Phase 3 independent audit + Phase 3.1/3.2 resolution sections](audits/PHASE3-INDEPENDENT-AUDIT.md) — original findings preserved
 - [Phase 3.2 independent audit + Phase 3.2.1 remediation section](audits/PHASE32-INDEPENDENT-AUDIT.md) — original findings and evidence preserved

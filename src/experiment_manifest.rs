@@ -1,6 +1,6 @@
 use crate::experiment_contract::{
-    CANONICAL_JSON_CONTRACT, ExperimentDefinition, JsonValue, TRANSFORM_CONTRACT,
-    canonicalize_json_value, parse_experiment_definition, parse_json_value,
+    CANONICAL_JSON_CONTRACT, ExperimentDefinition, JsonValue, Selector, TRANSFORM_CONTRACT,
+    Transformation, canonicalize_json_value, parse_experiment_definition, parse_json_value,
 };
 use crate::hashing::{
     experiment_definition_hash, experiment_id, experiment_manifest_hash, experiment_run_id,
@@ -233,6 +233,169 @@ fn validate_body(body: &ExperimentManifestBody) -> Result<(), ExperimentManifest
     Ok(())
 }
 
+impl ExperimentManifestBody {
+    /// Validate verifier-equivalent semantic invariants in addition to the
+    /// structural/canonical envelope checks performed by `canonical_bytes`.
+    ///
+    /// This validates source binding, embedded definition identity, selector
+    /// cardinalities, affected/output counts, hash chains, empty-line
+    /// preservation and output limits. The public constructor remains
+    /// structural for compatibility with golden encoding vectors; embedders
+    /// that publish manifests should call this method (and `run_experiment`
+    /// does so before publication).
+    pub fn validate_semantic_invariants(&self) -> Result<(), ExperimentManifestError> {
+        validate_body(self)?;
+        let definition_bytes = canonicalize_json_value(&self.definition)
+            .map_err(|error| invalid_body(format!("invalid embedded definition: {error}")))?;
+        let parsed = parse_experiment_definition(&definition_bytes)
+            .map_err(|error| invalid_body(format!("invalid embedded definition: {error}")))?;
+        if self.ingestion_id != parsed.source_ingestion_id() {
+            return Err(invalid_body(
+                "manifest ingestion_id does not match embedded definition source",
+            ));
+        }
+        if self.verification_level == "modern_source_verified"
+            && self.input_evidence_hash != self.full_source_hash.clone().unwrap_or_default()
+        {
+            return Err(invalid_body(
+                "modern input_evidence_hash must equal full_source_hash",
+            ));
+        }
+        let limits = parsed.limits();
+        if self.output_byte_count > limits.max_output_bytes
+            || self.output_record_count > limits.max_output_records
+        {
+            return Err(invalid_body(
+                "manifest output counts exceed embedded definition limits",
+            ));
+        }
+        if self.steps.is_empty()
+            && (self.output_byte_count != self.input_byte_count
+                || self.output_record_count != self.input_record_count)
+        {
+            return Err(invalid_body(
+                "zero-transformation output counts must equal input counts",
+            ));
+        }
+        let transformations = parsed.transformations();
+        if self.steps.len() != transformations.len() {
+            return Err(invalid_body(
+                "manifest steps count does not match embedded transformations",
+            ));
+        }
+        let mut expected_record_count = self.input_record_count;
+        for (index, step) in self.steps.iter().enumerate() {
+            let transformation = &transformations[index];
+            if step.step_index != u64::try_from(index).unwrap_or(u64::MAX)
+                || step.transform_id != transformation.id()
+                || step.op != transformation.op()
+            {
+                return Err(invalid_body(
+                    "manifest step identity does not match embedded transformation",
+                ));
+            }
+            if step.output_byte_count > limits.max_output_bytes
+                || step.output_record_count > limits.max_output_records
+            {
+                return Err(invalid_body(
+                    "manifest step output counts exceed embedded definition limits",
+                ));
+            }
+            if step.output_empty_line_count != self.input_empty_line_count {
+                return Err(invalid_body(
+                    "manifest step output_empty_line_count must preserve input empty-line count",
+                ));
+            }
+            let selector_count = |selector: &Selector| -> Option<u64> {
+                match selector {
+                    Selector::All if expected_record_count > 0 => Some(expected_record_count),
+                    Selector::Indices(indices)
+                        if !indices.is_empty()
+                            && indices
+                                .last()
+                                .is_some_and(|last| *last < expected_record_count) =>
+                    {
+                        Some(indices.len() as u64)
+                    }
+                    Selector::Sample { count }
+                        if *count >= 1 && *count <= expected_record_count =>
+                    {
+                        Some(*count)
+                    }
+                    _ => None,
+                }
+            };
+            let (expected_affected, expected_next_count) = match transformation {
+                Transformation::ReorderRecords { order, .. } => {
+                    if order.len() >= 2
+                        && order.len() as u64 <= expected_record_count
+                        && order.iter().all(|index| *index < expected_record_count)
+                    {
+                        (order.len() as u64, expected_record_count)
+                    } else {
+                        return Err(invalid_body(
+                            "manifest reorder step is incompatible with current record count",
+                        ));
+                    }
+                }
+                Transformation::RemoveField { selector, .. }
+                | Transformation::AddField { selector, .. }
+                | Transformation::RenameField { selector, .. }
+                | Transformation::ReplaceValue { selector, .. }
+                | Transformation::TruncateString { selector, .. }
+                | Transformation::ShiftTimestamp { selector, .. } => {
+                    let count = selector_count(selector).ok_or_else(|| {
+                        invalid_body(
+                            "manifest step selector is incompatible with current record count",
+                        )
+                    })?;
+                    (count, expected_record_count)
+                }
+                Transformation::DropRecord { selector, .. } => {
+                    let count = selector_count(selector).ok_or_else(|| {
+                        invalid_body(
+                            "manifest drop selector is incompatible with current record count",
+                        )
+                    })?;
+                    (count, expected_record_count.saturating_sub(count))
+                }
+                Transformation::DuplicateRecord { selector, .. } => {
+                    let count = selector_count(selector).ok_or_else(|| {
+                        invalid_body(
+                            "manifest duplicate selector is incompatible with current record count",
+                        )
+                    })?;
+                    (count, expected_record_count.saturating_add(count))
+                }
+            };
+            if step.affected_record_count != expected_affected
+                || step.output_record_count != expected_next_count
+            {
+                return Err(invalid_body(
+                    "manifest step affected/output record counts are inconsistent with definition",
+                ));
+            }
+            if index > 0 && step.before_stream_hash != self.steps[index - 1].after_stream_hash {
+                return Err(invalid_body(
+                    "manifest step before/after stream hash chain is broken",
+                ));
+            }
+            expected_record_count = expected_next_count;
+        }
+        if let Some(last) = self.steps.last()
+            && (last.after_stream_hash != self.output_stream_hash
+                || last.output_byte_count != self.output_byte_count
+                || last.output_record_count != self.output_record_count
+                || last.output_empty_line_count != self.output_empty_line_count)
+        {
+            return Err(invalid_body(
+                "final manifest step does not match output stream fields",
+            ));
+        }
+        Ok(())
+    }
+}
+
 impl ExperimentManifest {
     pub fn from_body(body: ExperimentManifestBody) -> Result<Self, ExperimentManifestError> {
         validate_body(&body)?;
@@ -437,7 +600,7 @@ mod tests {
             "blake3:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_owned(),
         );
         body.input_evidence_hash =
-            "blake3:1111111111111111111111111111111111111111111111111111111111111111".to_owned();
+            "blake3:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_owned();
         body.input_byte_count = 2;
         body.input_record_count = 1;
         body.input_empty_line_count = 0;
@@ -528,6 +691,52 @@ mod tests {
             "blake3:0000000000000000000000000000000000000000000000000000000000000000".to_owned();
         assert!(matches!(
             ExperimentManifest::from_body(mismatched),
+            Err(ExperimentManifestError::InvalidBody(_))
+        ));
+    }
+    #[test]
+    fn semantic_invariants_reject_ingestion_and_step_inconsistencies() {
+        let body = complete_body();
+        body.validate_semantic_invariants()
+            .expect("consistent body");
+        let mut wrong_ingestion = body.clone();
+        wrong_ingestion.ingestion_id = "ing_ffffffffffffffffffffffffffffffff".to_owned();
+        assert!(matches!(
+            wrong_ingestion.validate_semantic_invariants(),
+            Err(ExperimentManifestError::InvalidBody(_))
+        ));
+        let mut wrong_source_hash = body.clone();
+        wrong_source_hash.input_evidence_hash =
+            "blake3:1111111111111111111111111111111111111111111111111111111111111111".to_owned();
+        assert!(matches!(
+            wrong_source_hash.validate_semantic_invariants(),
+            Err(ExperimentManifestError::InvalidBody(_))
+        ));
+        let mut extra_step = body.clone();
+        extra_step.steps.push(ExperimentManifestStep {
+            step_index: 0,
+            transform_id: "T-X".to_owned(),
+            op: "replace_value".to_owned(),
+            affected_record_count: 1,
+            before_stream_hash:
+                "blake3:1111111111111111111111111111111111111111111111111111111111111111"
+                    .to_owned(),
+            after_stream_hash:
+                "blake3:2222222222222222222222222222222222222222222222222222222222222222"
+                    .to_owned(),
+            output_byte_count: 2,
+            output_record_count: 1,
+            output_empty_line_count: 0,
+        });
+        assert!(matches!(
+            extra_step.validate_semantic_invariants(),
+            Err(ExperimentManifestError::InvalidBody(_))
+        ));
+        let mut output_limit = body.clone();
+        output_limit.output_record_count = 100_001;
+        output_limit.output_byte_count = 1_048_577;
+        assert!(matches!(
+            output_limit.validate_semantic_invariants(),
             Err(ExperimentManifestError::InvalidBody(_))
         ));
     }

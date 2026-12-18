@@ -1,0 +1,2051 @@
+{
+  "schema": "aegis.phase6.detection-benchmark.v1",
+  "date_utc": "2026-12-18T10:44:42Z",
+  "method": {
+    "binary": "target/release/aegis",
+    "seal_helpers": [
+      "target/release/examples/capture_pipeline_bundle_seal",
+      "target/release/examples/detection_experiment_seal"
+    ],
+    "backend": "Zircolite v4.11.0 (operator-supplied external release)",
+    "repetitions": 3,
+    "timer": "/usr/bin/time -f '%e %U %S %M'",
+    "measured_window": "release CLI detection validate/run/compare processes; dataset generation/ingestion/bundle/experiment sealing excluded; run_total is sum of per-stage run processes in one repetition",
+    "phase_interpretation": "run_total includes Zircolite backend execution, detection/performance parsing, input projection hashing and outcome publication; compare includes outcome binding/revalidation, stage input re-hash, Phase 6.2 diagnosis and correlation report; no internal microprofiling.",
+    "warmup": "none",
+    "pin_cpu": false
+  },
+  "environment": {
+    "platform": "Linux-6.8.0-155-generic-x86_64-with-glibc2.39",
+    "machine": "x86_64",
+    "cpu_count": 12,
+    "rustc": "rustc 1.91.1 (ed61e7d7e 2025-11-07)",
+    "cargo": "cargo 1.91.1 (ea2d97820 2025-10-10)",
+    "binary_sha256": "aef07ab81cfe4420b61e8faf38352dec76fe64e2550d73cf85b39c50879b6535",
+    "backend_version_line": "v4.11.0",
+    "backend_sha256": "a3fcac6849f4a54a3a74c0ac33a6bf050d4b61de687ef775195510167336b768",
+    "git_head": "8af99a7f7522accc9c791c43879d6bfe42e6e141",
+    "git_dirty": true
+  },
+  "commands": [
+    "cargo build --release --locked --bins --example capture_pipeline_bundle_seal --example detection_experiment_seal",
+    "python3 scripts/benchmark_phase6_3.py --backend /path/to/Zircolite --output docs/phase6/detection-benchmark-results.json"
+  ],
+  "workloads": [
+    {
+      "name": "small_three_stage",
+      "description": "3 stages, 20 records/stage, 5 rules",
+      "stage_count": 3,
+      "records_per_stage": 20,
+      "rule_count": 5,
+      "boundary_count": 2,
+      "stage_input_bytes": [
+        3765,
+        3845,
+        3826
+      ],
+      "pipeline_bytes": 2620,
+      "experiment_bytes": 523,
+      "pipeline_sha256": "613cef2e27d92999b948d589db9384fb19184597741f4af81e404fbda7084e68",
+      "experiment_sha256": "b9a150aa404ba46c6249aab1d017ecafdd45859fef2fb17a2efb8adda6486604",
+      "ruleset_sha256": "585a2d4f48b3dd75c2de149568f4afc1a725a5c5d30650f982a0b7b7362ca512",
+      "operations": {
+        "validate": {
+          "wall_s": {
+            "median": 0.0,
+            "min": 0.0,
+            "max": 0.0,
+            "spread": 0.0
+          },
+          "user_s": {
+            "median": 0.0,
+            "min": 0.0,
+            "max": 0.0,
+            "spread": 0.0
+          },
+          "system_s": {
+            "median": 0.0,
+            "min": 0.0,
+            "max": 0.0,
+            "spread": 0.0
+          },
+          "max_rss_kb": {
+            "median": 8448,
+            "min": 8064,
+            "max": 8576,
+            "spread": 512
+          },
+          "wall_external_s": {
+            "median": 0.006332,
+            "min": 0.006221,
+            "max": 0.006571,
+            "spread": 0.0003499999999999996
+          },
+          "samples": [
+            {
+              "exit_code": 0,
+              "wall_s": 0.0,
+              "user_s": 0.0,
+              "system_s": 0.0,
+              "max_rss_kb": 8064,
+              "wall_external_s": 0.006571,
+              "stdout_sha256": "439ef97ca3f2de1f66fdd9545247bf1082c3d03b0b09651600250ac9ce61d8ad"
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 0.0,
+              "user_s": 0.0,
+              "system_s": 0.0,
+              "max_rss_kb": 8448,
+              "wall_external_s": 0.006332,
+              "stdout_sha256": "439ef97ca3f2de1f66fdd9545247bf1082c3d03b0b09651600250ac9ce61d8ad"
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 0.0,
+              "user_s": 0.0,
+              "system_s": 0.0,
+              "max_rss_kb": 8576,
+              "wall_external_s": 0.006221,
+              "stdout_sha256": "439ef97ca3f2de1f66fdd9545247bf1082c3d03b0b09651600250ac9ce61d8ad"
+            }
+          ]
+        },
+        "run_total": {
+          "wall_s": {
+            "median": 2.59,
+            "min": 2.37,
+            "max": 3.34,
+            "spread": 0.9699999999999998
+          },
+          "user_s": {
+            "median": 2.14,
+            "min": 1.96,
+            "max": 2.8600000000000003,
+            "spread": 0.9000000000000004
+          },
+          "system_s": {
+            "median": 0.33999999999999997,
+            "min": 0.29,
+            "max": 0.37,
+            "spread": 0.08000000000000002
+          },
+          "max_rss_kb": {
+            "median": 69392,
+            "min": 69384,
+            "max": 69624,
+            "spread": 240
+          },
+          "wall_external_s": {
+            "median": 2.614299,
+            "min": 2.3907860000000003,
+            "max": 3.366782,
+            "spread": 0.9759959999999999
+          },
+          "samples": [
+            {
+              "exit_code": 0,
+              "wall_s": 2.37,
+              "user_s": 1.96,
+              "system_s": 0.29,
+              "max_rss_kb": 69392,
+              "wall_external_s": 2.3907860000000003,
+              "stdout_sha256": ""
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 2.59,
+              "user_s": 2.14,
+              "system_s": 0.33999999999999997,
+              "max_rss_kb": 69624,
+              "wall_external_s": 2.614299,
+              "stdout_sha256": ""
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 3.34,
+              "user_s": 2.8600000000000003,
+              "system_s": 0.37,
+              "max_rss_kb": 69384,
+              "wall_external_s": 3.366782,
+              "stdout_sha256": ""
+            }
+          ]
+        },
+        "compare": {
+          "wall_s": {
+            "median": 0.01,
+            "min": 0.01,
+            "max": 0.03,
+            "spread": 0.019999999999999997
+          },
+          "user_s": {
+            "median": 0.0,
+            "min": 0.0,
+            "max": 0.02,
+            "spread": 0.02
+          },
+          "system_s": {
+            "median": 0.0,
+            "min": 0.0,
+            "max": 0.0,
+            "spread": 0.0
+          },
+          "max_rss_kb": {
+            "median": 8320,
+            "min": 8192,
+            "max": 8704,
+            "spread": 512
+          },
+          "wall_external_s": {
+            "median": 0.014666,
+            "min": 0.013535,
+            "max": 0.033416,
+            "spread": 0.019881000000000003
+          },
+          "samples": [
+            {
+              "exit_code": 0,
+              "wall_s": 0.01,
+              "user_s": 0.0,
+              "system_s": 0.0,
+              "max_rss_kb": 8704,
+              "wall_external_s": 0.013535,
+              "stdout_sha256": "e73386bc1c04ed023c9a989d37da855c7192ddf56c4cf1a510914414b1a1bcb7"
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 0.01,
+              "user_s": 0.0,
+              "system_s": 0.0,
+              "max_rss_kb": 8320,
+              "wall_external_s": 0.014666,
+              "stdout_sha256": "e73386bc1c04ed023c9a989d37da855c7192ddf56c4cf1a510914414b1a1bcb7"
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 0.03,
+              "user_s": 0.02,
+              "system_s": 0.0,
+              "max_rss_kb": 8192,
+              "wall_external_s": 0.033416,
+              "stdout_sha256": "e73386bc1c04ed023c9a989d37da855c7192ddf56c4cf1a510914414b1a1bcb7"
+            }
+          ]
+        },
+        "stage_runs": {
+          "stage0": {
+            "wall_s": {
+              "median": 0.84,
+              "min": 0.76,
+              "max": 0.96,
+              "spread": 0.19999999999999996
+            },
+            "user_s": {
+              "median": 0.71,
+              "min": 0.65,
+              "max": 0.8,
+              "spread": 0.15000000000000002
+            },
+            "system_s": {
+              "median": 0.09,
+              "min": 0.09,
+              "max": 0.12,
+              "spread": 0.03
+            },
+            "max_rss_kb": {
+              "median": 69384,
+              "min": 69352,
+              "max": 69624,
+              "spread": 272
+            },
+            "wall_external_s": {
+              "median": 0.847185,
+              "min": 0.769599,
+              "max": 0.969509,
+              "spread": 0.19990999999999992
+            },
+            "samples": [
+              {
+                "exit_code": 0,
+                "wall_s": 0.76,
+                "user_s": 0.65,
+                "system_s": 0.09,
+                "max_rss_kb": 69352,
+                "wall_external_s": 0.769599,
+                "stdout_sha256": "b884756c98b4b15e9d6b243671c9999cdf02b1ef523e48408cba62b815de226b"
+              },
+              {
+                "exit_code": 0,
+                "wall_s": 0.96,
+                "user_s": 0.8,
+                "system_s": 0.12,
+                "max_rss_kb": 69624,
+                "wall_external_s": 0.969509,
+                "stdout_sha256": "b884756c98b4b15e9d6b243671c9999cdf02b1ef523e48408cba62b815de226b"
+              },
+              {
+                "exit_code": 0,
+                "wall_s": 0.84,
+                "user_s": 0.71,
+                "system_s": 0.09,
+                "max_rss_kb": 69384,
+                "wall_external_s": 0.847185,
+                "stdout_sha256": "b884756c98b4b15e9d6b243671c9999cdf02b1ef523e48408cba62b815de226b"
+              }
+            ]
+          },
+          "stage1": {
+            "wall_s": {
+              "median": 0.82,
+              "min": 0.82,
+              "max": 1.22,
+              "spread": 0.4
+            },
+            "user_s": {
+              "median": 0.68,
+              "min": 0.65,
+              "max": 1.08,
+              "spread": 0.43000000000000005
+            },
+            "system_s": {
+              "median": 0.12,
+              "min": 0.11,
+              "max": 0.12,
+              "spread": 0.009999999999999995
+            },
+            "max_rss_kb": {
+              "median": 69232,
+              "min": 69004,
+              "max": 69372,
+              "spread": 368
+            },
+            "wall_external_s": {
+              "median": 0.824687,
+              "min": 0.823535,
+              "max": 1.229263,
+              "spread": 0.405728
+            },
+            "samples": [
+              {
+                "exit_code": 0,
+                "wall_s": 0.82,
+                "user_s": 0.65,
+                "system_s": 0.11,
+                "max_rss_kb": 69232,
+                "wall_external_s": 0.823535,
+                "stdout_sha256": "ded542e76b1261be44ea508ae4ac8c690a8824b3996b5c1912deb0ab23c6118a"
+              },
+              {
+                "exit_code": 0,
+                "wall_s": 0.82,
+                "user_s": 0.68,
+                "system_s": 0.12,
+                "max_rss_kb": 69372,
+                "wall_external_s": 0.824687,
+                "stdout_sha256": "ded542e76b1261be44ea508ae4ac8c690a8824b3996b5c1912deb0ab23c6118a"
+              },
+              {
+                "exit_code": 0,
+                "wall_s": 1.22,
+                "user_s": 1.08,
+                "system_s": 0.12,
+                "max_rss_kb": 69004,
+                "wall_external_s": 1.229263,
+                "stdout_sha256": "ded542e76b1261be44ea508ae4ac8c690a8824b3996b5c1912deb0ab23c6118a"
+              }
+            ]
+          },
+          "stage2": {
+            "wall_s": {
+              "median": 0.81,
+              "min": 0.79,
+              "max": 1.28,
+              "spread": 0.49
+            },
+            "user_s": {
+              "median": 0.66,
+              "min": 0.66,
+              "max": 1.07,
+              "spread": 0.41000000000000003
+            },
+            "system_s": {
+              "median": 0.1,
+              "min": 0.09,
+              "max": 0.16,
+              "spread": 0.07
+            },
+            "max_rss_kb": {
+              "median": 69392,
+              "min": 69212,
+              "max": 69396,
+              "spread": 184
+            },
+            "wall_external_s": {
+              "median": 0.820103,
+              "min": 0.797652,
+              "max": 1.290334,
+              "spread": 0.49268200000000006
+            },
+            "samples": [
+              {
+                "exit_code": 0,
+                "wall_s": 0.79,
+                "user_s": 0.66,
+                "system_s": 0.09,
+                "max_rss_kb": 69392,
+                "wall_external_s": 0.797652,
+                "stdout_sha256": "77c827fb70ae91d9597a90bfafb481e741da63869191eb531dee41c1c9835ddc"
+              },
+              {
+                "exit_code": 0,
+                "wall_s": 0.81,
+                "user_s": 0.66,
+                "system_s": 0.1,
+                "max_rss_kb": 69396,
+                "wall_external_s": 0.820103,
+                "stdout_sha256": "77c827fb70ae91d9597a90bfafb481e741da63869191eb531dee41c1c9835ddc"
+              },
+              {
+                "exit_code": 0,
+                "wall_s": 1.28,
+                "user_s": 1.07,
+                "system_s": 0.16,
+                "max_rss_kb": 69212,
+                "wall_external_s": 1.290334,
+                "stdout_sha256": "77c827fb70ae91d9597a90bfafb481e741da63869191eb531dee41c1c9835ddc"
+              }
+            ]
+          }
+        }
+      },
+      "compare_deterministic": true
+    },
+    {
+      "name": "medium_three_stage",
+      "description": "3 stages, 200 records/stage, 5 rules",
+      "stage_count": 3,
+      "records_per_stage": 200,
+      "rule_count": 5,
+      "boundary_count": 2,
+      "stage_input_bytes": [
+        38002,
+        38802,
+        38593
+      ],
+      "pipeline_bytes": 20501,
+      "experiment_bytes": 523,
+      "pipeline_sha256": "c04a0d94944d161c06aecb8b53a7d26e63025e6f9531217bf8037e8b4f46c329",
+      "experiment_sha256": "5c82d36f6c31179146bd9c23f3dcfcc756c35cd4629bda162dcadaf54c0cf236",
+      "ruleset_sha256": "585a2d4f48b3dd75c2de149568f4afc1a725a5c5d30650f982a0b7b7362ca512",
+      "operations": {
+        "validate": {
+          "wall_s": {
+            "median": 0.01,
+            "min": 0.01,
+            "max": 0.01,
+            "spread": 0.0
+          },
+          "user_s": {
+            "median": 0.0,
+            "min": 0.0,
+            "max": 0.01,
+            "spread": 0.01
+          },
+          "system_s": {
+            "median": 0.0,
+            "min": 0.0,
+            "max": 0.0,
+            "spread": 0.0
+          },
+          "max_rss_kb": {
+            "median": 8576,
+            "min": 8576,
+            "max": 8704,
+            "spread": 128
+          },
+          "wall_external_s": {
+            "median": 0.012897,
+            "min": 0.012349,
+            "max": 0.019597,
+            "spread": 0.007247999999999999
+          },
+          "samples": [
+            {
+              "exit_code": 0,
+              "wall_s": 0.01,
+              "user_s": 0.01,
+              "system_s": 0.0,
+              "max_rss_kb": 8576,
+              "wall_external_s": 0.019597,
+              "stdout_sha256": "cd6ec3996ea72d8784a4ab161d099a55273b1e53fd597e91de08ba35415e53f3"
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 0.01,
+              "user_s": 0.0,
+              "system_s": 0.0,
+              "max_rss_kb": 8576,
+              "wall_external_s": 0.012897,
+              "stdout_sha256": "cd6ec3996ea72d8784a4ab161d099a55273b1e53fd597e91de08ba35415e53f3"
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 0.01,
+              "user_s": 0.0,
+              "system_s": 0.0,
+              "max_rss_kb": 8704,
+              "wall_external_s": 0.012349,
+              "stdout_sha256": "cd6ec3996ea72d8784a4ab161d099a55273b1e53fd597e91de08ba35415e53f3"
+            }
+          ]
+        },
+        "run_total": {
+          "wall_s": {
+            "median": 3.7199999999999998,
+            "min": 3.53,
+            "max": 4.14,
+            "spread": 0.6099999999999999
+          },
+          "user_s": {
+            "median": 3.12,
+            "min": 2.98,
+            "max": 3.4899999999999998,
+            "spread": 0.5099999999999998
+          },
+          "system_s": {
+            "median": 0.44,
+            "min": 0.39,
+            "max": 0.45,
+            "spread": 0.06
+          },
+          "max_rss_kb": {
+            "median": 69552,
+            "min": 69148,
+            "max": 69612,
+            "spread": 464
+          },
+          "wall_external_s": {
+            "median": 3.739084,
+            "min": 3.555953,
+            "max": 4.162518,
+            "spread": 0.6065650000000002
+          },
+          "samples": [
+            {
+              "exit_code": 0,
+              "wall_s": 4.14,
+              "user_s": 3.4899999999999998,
+              "system_s": 0.45,
+              "max_rss_kb": 69552,
+              "wall_external_s": 4.162518,
+              "stdout_sha256": ""
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 3.7199999999999998,
+              "user_s": 3.12,
+              "system_s": 0.44,
+              "max_rss_kb": 69612,
+              "wall_external_s": 3.739084,
+              "stdout_sha256": ""
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 3.53,
+              "user_s": 2.98,
+              "system_s": 0.39,
+              "max_rss_kb": 69148,
+              "wall_external_s": 3.555953,
+              "stdout_sha256": ""
+            }
+          ]
+        },
+        "compare": {
+          "wall_s": {
+            "median": 0.05,
+            "min": 0.04,
+            "max": 0.06,
+            "spread": 0.019999999999999997
+          },
+          "user_s": {
+            "median": 0.04,
+            "min": 0.04,
+            "max": 0.05,
+            "spread": 0.010000000000000002
+          },
+          "system_s": {
+            "median": 0.0,
+            "min": 0.0,
+            "max": 0.0,
+            "spread": 0.0
+          },
+          "max_rss_kb": {
+            "median": 9600,
+            "min": 9472,
+            "max": 9728,
+            "spread": 256
+          },
+          "wall_external_s": {
+            "median": 0.052039,
+            "min": 0.050522,
+            "max": 0.070712,
+            "spread": 0.02019
+          },
+          "samples": [
+            {
+              "exit_code": 0,
+              "wall_s": 0.05,
+              "user_s": 0.04,
+              "system_s": 0.0,
+              "max_rss_kb": 9600,
+              "wall_external_s": 0.052039,
+              "stdout_sha256": "9c03c8746a4e15f706b8ecb9b38447a4d203df070addad26397832fef5fd2a73"
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 0.04,
+              "user_s": 0.04,
+              "system_s": 0.0,
+              "max_rss_kb": 9728,
+              "wall_external_s": 0.050522,
+              "stdout_sha256": "9c03c8746a4e15f706b8ecb9b38447a4d203df070addad26397832fef5fd2a73"
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 0.06,
+              "user_s": 0.05,
+              "system_s": 0.0,
+              "max_rss_kb": 9472,
+              "wall_external_s": 0.070712,
+              "stdout_sha256": "9c03c8746a4e15f706b8ecb9b38447a4d203df070addad26397832fef5fd2a73"
+            }
+          ]
+        },
+        "stage_runs": {
+          "stage0": {
+            "wall_s": {
+              "median": 1.26,
+              "min": 1.18,
+              "max": 1.39,
+              "spread": 0.20999999999999996
+            },
+            "user_s": {
+              "median": 1.06,
+              "min": 1.01,
+              "max": 1.18,
+              "spread": 0.16999999999999993
+            },
+            "system_s": {
+              "median": 0.15,
+              "min": 0.12,
+              "max": 0.15,
+              "spread": 0.03
+            },
+            "max_rss_kb": {
+              "median": 69136,
+              "min": 68992,
+              "max": 69296,
+              "spread": 304
+            },
+            "wall_external_s": {
+              "median": 1.267816,
+              "min": 1.188652,
+              "max": 1.400045,
+              "spread": 0.21139299999999994
+            },
+            "samples": [
+              {
+                "exit_code": 0,
+                "wall_s": 1.39,
+                "user_s": 1.18,
+                "system_s": 0.15,
+                "max_rss_kb": 68992,
+                "wall_external_s": 1.400045,
+                "stdout_sha256": "cfb68cff31bfbb258c5470410229d3bda17c5e8b62d04424d0182e49cde0e60e"
+              },
+              {
+                "exit_code": 0,
+                "wall_s": 1.26,
+                "user_s": 1.06,
+                "system_s": 0.15,
+                "max_rss_kb": 69296,
+                "wall_external_s": 1.267816,
+                "stdout_sha256": "cfb68cff31bfbb258c5470410229d3bda17c5e8b62d04424d0182e49cde0e60e"
+              },
+              {
+                "exit_code": 0,
+                "wall_s": 1.18,
+                "user_s": 1.01,
+                "system_s": 0.12,
+                "max_rss_kb": 69136,
+                "wall_external_s": 1.188652,
+                "stdout_sha256": "cfb68cff31bfbb258c5470410229d3bda17c5e8b62d04424d0182e49cde0e60e"
+              }
+            ]
+          },
+          "stage1": {
+            "wall_s": {
+              "median": 1.23,
+              "min": 1.19,
+              "max": 1.39,
+              "spread": 0.19999999999999996
+            },
+            "user_s": {
+              "median": 1.02,
+              "min": 1.0,
+              "max": 1.16,
+              "spread": 0.15999999999999992
+            },
+            "system_s": {
+              "median": 0.15,
+              "min": 0.13,
+              "max": 0.16,
+              "spread": 0.03
+            },
+            "max_rss_kb": {
+              "median": 69552,
+              "min": 69148,
+              "max": 69612,
+              "spread": 464
+            },
+            "wall_external_s": {
+              "median": 1.232135,
+              "min": 1.196188,
+              "max": 1.39761,
+              "spread": 0.201422
+            },
+            "samples": [
+              {
+                "exit_code": 0,
+                "wall_s": 1.39,
+                "user_s": 1.16,
+                "system_s": 0.16,
+                "max_rss_kb": 69552,
+                "wall_external_s": 1.39761,
+                "stdout_sha256": "5fbd3deacab3a4f69fbc4c6a3252f630f0b4df1dcfa2b0a92226db88613bdb1a"
+              },
+              {
+                "exit_code": 0,
+                "wall_s": 1.23,
+                "user_s": 1.02,
+                "system_s": 0.15,
+                "max_rss_kb": 69612,
+                "wall_external_s": 1.232135,
+                "stdout_sha256": "5fbd3deacab3a4f69fbc4c6a3252f630f0b4df1dcfa2b0a92226db88613bdb1a"
+              },
+              {
+                "exit_code": 0,
+                "wall_s": 1.19,
+                "user_s": 1.0,
+                "system_s": 0.13,
+                "max_rss_kb": 69148,
+                "wall_external_s": 1.196188,
+                "stdout_sha256": "5fbd3deacab3a4f69fbc4c6a3252f630f0b4df1dcfa2b0a92226db88613bdb1a"
+              }
+            ]
+          },
+          "stage2": {
+            "wall_s": {
+              "median": 1.23,
+              "min": 1.16,
+              "max": 1.36,
+              "spread": 0.20000000000000018
+            },
+            "user_s": {
+              "median": 1.04,
+              "min": 0.97,
+              "max": 1.15,
+              "spread": 0.17999999999999994
+            },
+            "system_s": {
+              "median": 0.14,
+              "min": 0.14,
+              "max": 0.14,
+              "spread": 0.0
+            },
+            "max_rss_kb": {
+              "median": 68984,
+              "min": 68968,
+              "max": 69068,
+              "spread": 100
+            },
+            "wall_external_s": {
+              "median": 1.239133,
+              "min": 1.171113,
+              "max": 1.364863,
+              "spread": 0.19374999999999987
+            },
+            "samples": [
+              {
+                "exit_code": 0,
+                "wall_s": 1.36,
+                "user_s": 1.15,
+                "system_s": 0.14,
+                "max_rss_kb": 69068,
+                "wall_external_s": 1.364863,
+                "stdout_sha256": "38671f6febb34453a792a5ec063f43988fbd156d0197f06b56176255841e9f81"
+              },
+              {
+                "exit_code": 0,
+                "wall_s": 1.23,
+                "user_s": 1.04,
+                "system_s": 0.14,
+                "max_rss_kb": 68968,
+                "wall_external_s": 1.239133,
+                "stdout_sha256": "38671f6febb34453a792a5ec063f43988fbd156d0197f06b56176255841e9f81"
+              },
+              {
+                "exit_code": 0,
+                "wall_s": 1.16,
+                "user_s": 0.97,
+                "system_s": 0.14,
+                "max_rss_kb": 68984,
+                "wall_external_s": 1.171113,
+                "stdout_sha256": "38671f6febb34453a792a5ec063f43988fbd156d0197f06b56176255841e9f81"
+              }
+            ]
+          }
+        }
+      },
+      "compare_deterministic": true
+    },
+    {
+      "name": "larger_three_stage",
+      "description": "3 stages, 1,000 records/stage, 5 rules",
+      "stage_count": 3,
+      "records_per_stage": 1000,
+      "rule_count": 5,
+      "boundary_count": 2,
+      "stage_input_bytes": [
+        190842,
+        194842,
+        193753
+      ],
+      "pipeline_bytes": 102101,
+      "experiment_bytes": 523,
+      "pipeline_sha256": "37ee9fe3928cdf0fe3956b8ddc5c092da8089f3bd70fdaa4d5ca6c7ef13a0546",
+      "experiment_sha256": "99efd7c46a186331d9aa15f8ae2bc6ec39994f9b1496c3eb5f5f6c26bc7dd4c5",
+      "ruleset_sha256": "585a2d4f48b3dd75c2de149568f4afc1a725a5c5d30650f982a0b7b7362ca512",
+      "operations": {
+        "validate": {
+          "wall_s": {
+            "median": 0.03,
+            "min": 0.02,
+            "max": 0.03,
+            "spread": 0.009999999999999998
+          },
+          "user_s": {
+            "median": 0.02,
+            "min": 0.02,
+            "max": 0.02,
+            "spread": 0.0
+          },
+          "system_s": {
+            "median": 0.0,
+            "min": 0.0,
+            "max": 0.0,
+            "spread": 0.0
+          },
+          "max_rss_kb": {
+            "median": 11008,
+            "min": 10752,
+            "max": 11008,
+            "spread": 256
+          },
+          "wall_external_s": {
+            "median": 0.031666,
+            "min": 0.030769,
+            "max": 0.038758,
+            "spread": 0.007989
+          },
+          "samples": [
+            {
+              "exit_code": 0,
+              "wall_s": 0.03,
+              "user_s": 0.02,
+              "system_s": 0.0,
+              "max_rss_kb": 11008,
+              "wall_external_s": 0.031666,
+              "stdout_sha256": "40d4bf7bf2b93a9876d2f9ebaab457224b8047b2b68fb2c42f02d55a6095e332"
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 0.02,
+              "user_s": 0.02,
+              "system_s": 0.0,
+              "max_rss_kb": 11008,
+              "wall_external_s": 0.030769,
+              "stdout_sha256": "40d4bf7bf2b93a9876d2f9ebaab457224b8047b2b68fb2c42f02d55a6095e332"
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 0.03,
+              "user_s": 0.02,
+              "system_s": 0.0,
+              "max_rss_kb": 10752,
+              "wall_external_s": 0.038758,
+              "stdout_sha256": "40d4bf7bf2b93a9876d2f9ebaab457224b8047b2b68fb2c42f02d55a6095e332"
+            }
+          ]
+        },
+        "run_total": {
+          "wall_s": {
+            "median": 3.42,
+            "min": 3.33,
+            "max": 3.5599999999999996,
+            "spread": 0.22999999999999954
+          },
+          "user_s": {
+            "median": 2.84,
+            "min": 2.8,
+            "max": 3.04,
+            "spread": 0.2400000000000002
+          },
+          "system_s": {
+            "median": 0.41000000000000003,
+            "min": 0.41000000000000003,
+            "max": 0.42000000000000004,
+            "spread": 0.010000000000000009
+          },
+          "max_rss_kb": {
+            "median": 69624,
+            "min": 69484,
+            "max": 69680,
+            "spread": 196
+          },
+          "wall_external_s": {
+            "median": 3.4454260000000003,
+            "min": 3.349977,
+            "max": 3.583899,
+            "spread": 0.23392200000000019
+          },
+          "samples": [
+            {
+              "exit_code": 0,
+              "wall_s": 3.42,
+              "user_s": 2.84,
+              "system_s": 0.42000000000000004,
+              "max_rss_kb": 69624,
+              "wall_external_s": 3.4454260000000003,
+              "stdout_sha256": ""
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 3.5599999999999996,
+              "user_s": 3.04,
+              "system_s": 0.41000000000000003,
+              "max_rss_kb": 69680,
+              "wall_external_s": 3.583899,
+              "stdout_sha256": ""
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 3.33,
+              "user_s": 2.8,
+              "system_s": 0.41000000000000003,
+              "max_rss_kb": 69484,
+              "wall_external_s": 3.349977,
+              "stdout_sha256": ""
+            }
+          ]
+        },
+        "compare": {
+          "wall_s": {
+            "median": 0.21,
+            "min": 0.21,
+            "max": 0.22,
+            "spread": 0.010000000000000009
+          },
+          "user_s": {
+            "median": 0.2,
+            "min": 0.2,
+            "max": 0.21,
+            "spread": 0.009999999999999981
+          },
+          "system_s": {
+            "median": 0.01,
+            "min": 0.0,
+            "max": 0.01,
+            "spread": 0.01
+          },
+          "max_rss_kb": {
+            "median": 11800,
+            "min": 11740,
+            "max": 11936,
+            "spread": 196
+          },
+          "wall_external_s": {
+            "median": 0.217264,
+            "min": 0.212683,
+            "max": 0.229981,
+            "spread": 0.01729799999999998
+          },
+          "samples": [
+            {
+              "exit_code": 0,
+              "wall_s": 0.21,
+              "user_s": 0.2,
+              "system_s": 0.01,
+              "max_rss_kb": 11936,
+              "wall_external_s": 0.217264,
+              "stdout_sha256": "0303a1504cb681d75e882bf9cd66aa132dbb2deae3eb777cf085c2d51b7446ca"
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 0.22,
+              "user_s": 0.21,
+              "system_s": 0.01,
+              "max_rss_kb": 11740,
+              "wall_external_s": 0.229981,
+              "stdout_sha256": "0303a1504cb681d75e882bf9cd66aa132dbb2deae3eb777cf085c2d51b7446ca"
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 0.21,
+              "user_s": 0.2,
+              "system_s": 0.0,
+              "max_rss_kb": 11800,
+              "wall_external_s": 0.212683,
+              "stdout_sha256": "0303a1504cb681d75e882bf9cd66aa132dbb2deae3eb777cf085c2d51b7446ca"
+            }
+          ]
+        },
+        "stage_runs": {
+          "stage0": {
+            "wall_s": {
+              "median": 1.1,
+              "min": 1.1,
+              "max": 1.13,
+              "spread": 0.029999999999999805
+            },
+            "user_s": {
+              "median": 0.93,
+              "min": 0.92,
+              "max": 0.96,
+              "spread": 0.039999999999999925
+            },
+            "system_s": {
+              "median": 0.13,
+              "min": 0.13,
+              "max": 0.14,
+              "spread": 0.010000000000000009
+            },
+            "max_rss_kb": {
+              "median": 69288,
+              "min": 69232,
+              "max": 69564,
+              "spread": 332
+            },
+            "wall_external_s": {
+              "median": 1.110187,
+              "min": 1.109595,
+              "max": 1.139567,
+              "spread": 0.029971999999999888
+            },
+            "samples": [
+              {
+                "exit_code": 0,
+                "wall_s": 1.1,
+                "user_s": 0.92,
+                "system_s": 0.14,
+                "max_rss_kb": 69564,
+                "wall_external_s": 1.110187,
+                "stdout_sha256": "d0d7c263fa3b6041365834f9736e3450c06b782db070888414f677be0ecc0bf4"
+              },
+              {
+                "exit_code": 0,
+                "wall_s": 1.13,
+                "user_s": 0.96,
+                "system_s": 0.13,
+                "max_rss_kb": 69232,
+                "wall_external_s": 1.139567,
+                "stdout_sha256": "d0d7c263fa3b6041365834f9736e3450c06b782db070888414f677be0ecc0bf4"
+              },
+              {
+                "exit_code": 0,
+                "wall_s": 1.1,
+                "user_s": 0.93,
+                "system_s": 0.13,
+                "max_rss_kb": 69288,
+                "wall_external_s": 1.109595,
+                "stdout_sha256": "d0d7c263fa3b6041365834f9736e3450c06b782db070888414f677be0ecc0bf4"
+              }
+            ]
+          },
+          "stage1": {
+            "wall_s": {
+              "median": 1.13,
+              "min": 1.1,
+              "max": 1.16,
+              "spread": 0.05999999999999983
+            },
+            "user_s": {
+              "median": 0.95,
+              "min": 0.93,
+              "max": 0.95,
+              "spread": 0.019999999999999907
+            },
+            "system_s": {
+              "median": 0.14,
+              "min": 0.13,
+              "max": 0.15,
+              "spread": 0.01999999999999999
+            },
+            "max_rss_kb": {
+              "median": 69380,
+              "min": 69228,
+              "max": 69428,
+              "spread": 200
+            },
+            "wall_external_s": {
+              "median": 1.134022,
+              "min": 1.102912,
+              "max": 1.16799,
+              "spread": 0.06507800000000019
+            },
+            "samples": [
+              {
+                "exit_code": 0,
+                "wall_s": 1.16,
+                "user_s": 0.95,
+                "system_s": 0.15,
+                "max_rss_kb": 69428,
+                "wall_external_s": 1.16799,
+                "stdout_sha256": "417291e8ce20d010afa6dde4a987a3029f12cdfbdd3b929ffa39637bb29dfbe7"
+              },
+              {
+                "exit_code": 0,
+                "wall_s": 1.13,
+                "user_s": 0.95,
+                "system_s": 0.14,
+                "max_rss_kb": 69380,
+                "wall_external_s": 1.134022,
+                "stdout_sha256": "417291e8ce20d010afa6dde4a987a3029f12cdfbdd3b929ffa39637bb29dfbe7"
+              },
+              {
+                "exit_code": 0,
+                "wall_s": 1.1,
+                "user_s": 0.93,
+                "system_s": 0.13,
+                "max_rss_kb": 69228,
+                "wall_external_s": 1.102912,
+                "stdout_sha256": "417291e8ce20d010afa6dde4a987a3029f12cdfbdd3b929ffa39637bb29dfbe7"
+              }
+            ]
+          },
+          "stage2": {
+            "wall_s": {
+              "median": 1.16,
+              "min": 1.13,
+              "max": 1.3,
+              "spread": 0.17000000000000015
+            },
+            "user_s": {
+              "median": 0.97,
+              "min": 0.94,
+              "max": 1.13,
+              "spread": 0.18999999999999995
+            },
+            "system_s": {
+              "median": 0.14,
+              "min": 0.13,
+              "max": 0.15,
+              "spread": 0.01999999999999999
+            },
+            "max_rss_kb": {
+              "median": 69624,
+              "min": 69484,
+              "max": 69680,
+              "spread": 196
+            },
+            "wall_external_s": {
+              "median": 1.167249,
+              "min": 1.13747,
+              "max": 1.31031,
+              "spread": 0.1728400000000001
+            },
+            "samples": [
+              {
+                "exit_code": 0,
+                "wall_s": 1.16,
+                "user_s": 0.97,
+                "system_s": 0.13,
+                "max_rss_kb": 69624,
+                "wall_external_s": 1.167249,
+                "stdout_sha256": "10d592574b92ccb5324dc21a9afff8fb7fd3b9ad4a341c7d7f92e785a5063de5"
+              },
+              {
+                "exit_code": 0,
+                "wall_s": 1.3,
+                "user_s": 1.13,
+                "system_s": 0.14,
+                "max_rss_kb": 69680,
+                "wall_external_s": 1.31031,
+                "stdout_sha256": "10d592574b92ccb5324dc21a9afff8fb7fd3b9ad4a341c7d7f92e785a5063de5"
+              },
+              {
+                "exit_code": 0,
+                "wall_s": 1.13,
+                "user_s": 0.94,
+                "system_s": 0.15,
+                "max_rss_kb": 69484,
+                "wall_external_s": 1.13747,
+                "stdout_sha256": "10d592574b92ccb5324dc21a9afff8fb7fd3b9ad4a341c7d7f92e785a5063de5"
+              }
+            ]
+          }
+        }
+      },
+      "compare_deterministic": true
+    },
+    {
+      "name": "many_rules_three_stage",
+      "description": "3 stages, 200 records/stage, 40 rules",
+      "stage_count": 3,
+      "records_per_stage": 200,
+      "rule_count": 40,
+      "boundary_count": 2,
+      "stage_input_bytes": [
+        38002,
+        38802,
+        38593
+      ],
+      "pipeline_bytes": 20505,
+      "experiment_bytes": 523,
+      "pipeline_sha256": "9ccf1d03210e20a7aa049f241746138e7cb2829d4d8afe149925204849c77a2a",
+      "experiment_sha256": "a538a26bd9df4cb6c31a6a97fbc711bdb5795537b4adaa3247867800e3a7bdc7",
+      "ruleset_sha256": "c9c90f40629877bfbfae7ffe53e6795cca81b9de217992863a4687922bb5cbd5",
+      "operations": {
+        "validate": {
+          "wall_s": {
+            "median": 0.01,
+            "min": 0.01,
+            "max": 0.01,
+            "spread": 0.0
+          },
+          "user_s": {
+            "median": 0.0,
+            "min": 0.0,
+            "max": 0.0,
+            "spread": 0.0
+          },
+          "system_s": {
+            "median": 0.0,
+            "min": 0.0,
+            "max": 0.0,
+            "spread": 0.0
+          },
+          "max_rss_kb": {
+            "median": 8576,
+            "min": 8576,
+            "max": 8832,
+            "spread": 256
+          },
+          "wall_external_s": {
+            "median": 0.012327,
+            "min": 0.011656,
+            "max": 0.013026,
+            "spread": 0.0013699999999999997
+          },
+          "samples": [
+            {
+              "exit_code": 0,
+              "wall_s": 0.01,
+              "user_s": 0.0,
+              "system_s": 0.0,
+              "max_rss_kb": 8576,
+              "wall_external_s": 0.012327,
+              "stdout_sha256": "3021d9ff6b97d0c2fe222b914af680c49a98409f976a0106b2955ee0c45c1903"
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 0.01,
+              "user_s": 0.0,
+              "system_s": 0.0,
+              "max_rss_kb": 8576,
+              "wall_external_s": 0.013026,
+              "stdout_sha256": "3021d9ff6b97d0c2fe222b914af680c49a98409f976a0106b2955ee0c45c1903"
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 0.01,
+              "user_s": 0.0,
+              "system_s": 0.0,
+              "max_rss_kb": 8832,
+              "wall_external_s": 0.011656,
+              "stdout_sha256": "3021d9ff6b97d0c2fe222b914af680c49a98409f976a0106b2955ee0c45c1903"
+            }
+          ]
+        },
+        "run_total": {
+          "wall_s": {
+            "median": 3.4299999999999997,
+            "min": 3.4099999999999997,
+            "max": 3.5199999999999996,
+            "spread": 0.10999999999999988
+          },
+          "user_s": {
+            "median": 2.91,
+            "min": 2.91,
+            "max": 3.0,
+            "spread": 0.08999999999999986
+          },
+          "system_s": {
+            "median": 0.4,
+            "min": 0.37,
+            "max": 0.42000000000000004,
+            "spread": 0.050000000000000044
+          },
+          "max_rss_kb": {
+            "median": 69376,
+            "min": 69320,
+            "max": 69696,
+            "spread": 376
+          },
+          "wall_external_s": {
+            "median": 3.443056,
+            "min": 3.4265739999999996,
+            "max": 3.533137,
+            "spread": 0.10656300000000041
+          },
+          "samples": [
+            {
+              "exit_code": 0,
+              "wall_s": 3.4299999999999997,
+              "user_s": 2.91,
+              "system_s": 0.42000000000000004,
+              "max_rss_kb": 69696,
+              "wall_external_s": 3.443056,
+              "stdout_sha256": ""
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 3.5199999999999996,
+              "user_s": 3.0,
+              "system_s": 0.37,
+              "max_rss_kb": 69320,
+              "wall_external_s": 3.533137,
+              "stdout_sha256": ""
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 3.4099999999999997,
+              "user_s": 2.91,
+              "system_s": 0.4,
+              "max_rss_kb": 69376,
+              "wall_external_s": 3.4265739999999996,
+              "stdout_sha256": ""
+            }
+          ]
+        },
+        "compare": {
+          "wall_s": {
+            "median": 0.05,
+            "min": 0.05,
+            "max": 0.05,
+            "spread": 0.0
+          },
+          "user_s": {
+            "median": 0.04,
+            "min": 0.04,
+            "max": 0.04,
+            "spread": 0.0
+          },
+          "system_s": {
+            "median": 0.0,
+            "min": 0.0,
+            "max": 0.0,
+            "spread": 0.0
+          },
+          "max_rss_kb": {
+            "median": 9472,
+            "min": 9472,
+            "max": 9856,
+            "spread": 384
+          },
+          "wall_external_s": {
+            "median": 0.053345,
+            "min": 0.053036,
+            "max": 0.055186,
+            "spread": 0.002149999999999999
+          },
+          "samples": [
+            {
+              "exit_code": 0,
+              "wall_s": 0.05,
+              "user_s": 0.04,
+              "system_s": 0.0,
+              "max_rss_kb": 9472,
+              "wall_external_s": 0.053036,
+              "stdout_sha256": "a6d71e30b39e7fd7fd43b9d87100570cebafc4e05330566746649264d4e65c6c"
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 0.05,
+              "user_s": 0.04,
+              "system_s": 0.0,
+              "max_rss_kb": 9472,
+              "wall_external_s": 0.053345,
+              "stdout_sha256": "a6d71e30b39e7fd7fd43b9d87100570cebafc4e05330566746649264d4e65c6c"
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 0.05,
+              "user_s": 0.04,
+              "system_s": 0.0,
+              "max_rss_kb": 9856,
+              "wall_external_s": 0.055186,
+              "stdout_sha256": "a6d71e30b39e7fd7fd43b9d87100570cebafc4e05330566746649264d4e65c6c"
+            }
+          ]
+        },
+        "stage_runs": {
+          "stage0": {
+            "wall_s": {
+              "median": 1.13,
+              "min": 1.13,
+              "max": 1.24,
+              "spread": 0.1100000000000001
+            },
+            "user_s": {
+              "median": 0.97,
+              "min": 0.96,
+              "max": 1.05,
+              "spread": 0.09000000000000008
+            },
+            "system_s": {
+              "median": 0.13,
+              "min": 0.13,
+              "max": 0.16,
+              "spread": 0.03
+            },
+            "max_rss_kb": {
+              "median": 69008,
+              "min": 68428,
+              "max": 69264,
+              "spread": 836
+            },
+            "wall_external_s": {
+              "median": 1.139687,
+              "min": 1.136233,
+              "max": 1.242111,
+              "spread": 0.10587799999999992
+            },
+            "samples": [
+              {
+                "exit_code": 0,
+                "wall_s": 1.24,
+                "user_s": 1.05,
+                "system_s": 0.16,
+                "max_rss_kb": 68428,
+                "wall_external_s": 1.242111,
+                "stdout_sha256": "cd6320b59e0191a867b882ca9710dc790583f1f9eeca6c84ff0bc8bffaf2f820"
+              },
+              {
+                "exit_code": 0,
+                "wall_s": 1.13,
+                "user_s": 0.97,
+                "system_s": 0.13,
+                "max_rss_kb": 69008,
+                "wall_external_s": 1.136233,
+                "stdout_sha256": "cd6320b59e0191a867b882ca9710dc790583f1f9eeca6c84ff0bc8bffaf2f820"
+              },
+              {
+                "exit_code": 0,
+                "wall_s": 1.13,
+                "user_s": 0.96,
+                "system_s": 0.13,
+                "max_rss_kb": 69264,
+                "wall_external_s": 1.139687,
+                "stdout_sha256": "cd6320b59e0191a867b882ca9710dc790583f1f9eeca6c84ff0bc8bffaf2f820"
+              }
+            ]
+          },
+          "stage1": {
+            "wall_s": {
+              "median": 1.14,
+              "min": 1.13,
+              "max": 1.23,
+              "spread": 0.10000000000000009
+            },
+            "user_s": {
+              "median": 0.98,
+              "min": 0.97,
+              "max": 1.06,
+              "spread": 0.09000000000000008
+            },
+            "system_s": {
+              "median": 0.13,
+              "min": 0.12,
+              "max": 0.14,
+              "spread": 0.020000000000000018
+            },
+            "max_rss_kb": {
+              "median": 69376,
+              "min": 69320,
+              "max": 69696,
+              "spread": 376
+            },
+            "wall_external_s": {
+              "median": 1.141764,
+              "min": 1.139224,
+              "max": 1.235634,
+              "spread": 0.09640999999999988
+            },
+            "samples": [
+              {
+                "exit_code": 0,
+                "wall_s": 1.13,
+                "user_s": 0.97,
+                "system_s": 0.14,
+                "max_rss_kb": 69696,
+                "wall_external_s": 1.139224,
+                "stdout_sha256": "5f24b0b547d9d7159b80bd6893265e358cf7bc08f806b13028952898255f4cbe"
+              },
+              {
+                "exit_code": 0,
+                "wall_s": 1.23,
+                "user_s": 1.06,
+                "system_s": 0.12,
+                "max_rss_kb": 69320,
+                "wall_external_s": 1.235634,
+                "stdout_sha256": "5f24b0b547d9d7159b80bd6893265e358cf7bc08f806b13028952898255f4cbe"
+              },
+              {
+                "exit_code": 0,
+                "wall_s": 1.14,
+                "user_s": 0.98,
+                "system_s": 0.13,
+                "max_rss_kb": 69376,
+                "wall_external_s": 1.141764,
+                "stdout_sha256": "5f24b0b547d9d7159b80bd6893265e358cf7bc08f806b13028952898255f4cbe"
+              }
+            ]
+          },
+          "stage2": {
+            "wall_s": {
+              "median": 1.14,
+              "min": 1.06,
+              "max": 1.16,
+              "spread": 0.09999999999999987
+            },
+            "user_s": {
+              "median": 0.97,
+              "min": 0.89,
+              "max": 0.97,
+              "spread": 0.07999999999999996
+            },
+            "system_s": {
+              "median": 0.12,
+              "min": 0.12,
+              "max": 0.14,
+              "spread": 0.020000000000000018
+            },
+            "max_rss_kb": {
+              "median": 69316,
+              "min": 69188,
+              "max": 69452,
+              "spread": 264
+            },
+            "wall_external_s": {
+              "median": 1.145123,
+              "min": 1.061721,
+              "max": 1.16127,
+              "spread": 0.09954900000000011
+            },
+            "samples": [
+              {
+                "exit_code": 0,
+                "wall_s": 1.06,
+                "user_s": 0.89,
+                "system_s": 0.12,
+                "max_rss_kb": 69452,
+                "wall_external_s": 1.061721,
+                "stdout_sha256": "587d5e56e643a15a9f111eb478942c138aaca5449f0d4148fd4ec689728b8858"
+              },
+              {
+                "exit_code": 0,
+                "wall_s": 1.16,
+                "user_s": 0.97,
+                "system_s": 0.12,
+                "max_rss_kb": 69188,
+                "wall_external_s": 1.16127,
+                "stdout_sha256": "587d5e56e643a15a9f111eb478942c138aaca5449f0d4148fd4ec689728b8858"
+              },
+              {
+                "exit_code": 0,
+                "wall_s": 1.14,
+                "user_s": 0.97,
+                "system_s": 0.14,
+                "max_rss_kb": 69316,
+                "wall_external_s": 1.145123,
+                "stdout_sha256": "587d5e56e643a15a9f111eb478942c138aaca5449f0d4148fd4ec689728b8858"
+              }
+            ]
+          }
+        }
+      },
+      "compare_deterministic": true
+    },
+    {
+      "name": "four_stage",
+      "description": "4 stages (3 boundaries), 200 records/stage, 5 rules",
+      "stage_count": 4,
+      "records_per_stage": 200,
+      "rule_count": 5,
+      "boundary_count": 3,
+      "stage_input_bytes": [
+        38002,
+        38802,
+        38593,
+        38593
+      ],
+      "pipeline_bytes": 30614,
+      "experiment_bytes": 523,
+      "pipeline_sha256": "66b836376ae18f8bc0b03aa5c3f6a1d270931c41a7972603c6c9b6c607dd3246",
+      "experiment_sha256": "5d1aead4544793d3d3bb2750a360cb826d86e600d7ba48d1681f6acc849d3df5",
+      "ruleset_sha256": "585a2d4f48b3dd75c2de149568f4afc1a725a5c5d30650f982a0b7b7362ca512",
+      "operations": {
+        "validate": {
+          "wall_s": {
+            "median": 0.01,
+            "min": 0.01,
+            "max": 0.01,
+            "spread": 0.0
+          },
+          "user_s": {
+            "median": 0.01,
+            "min": 0.0,
+            "max": 0.01,
+            "spread": 0.01
+          },
+          "system_s": {
+            "median": 0.0,
+            "min": 0.0,
+            "max": 0.0,
+            "spread": 0.0
+          },
+          "max_rss_kb": {
+            "median": 8832,
+            "min": 8832,
+            "max": 8960,
+            "spread": 128
+          },
+          "wall_external_s": {
+            "median": 0.015918,
+            "min": 0.01588,
+            "max": 0.016584,
+            "spread": 0.0007040000000000032
+          },
+          "samples": [
+            {
+              "exit_code": 0,
+              "wall_s": 0.01,
+              "user_s": 0.01,
+              "system_s": 0.0,
+              "max_rss_kb": 8960,
+              "wall_external_s": 0.01588,
+              "stdout_sha256": "49b10c7c403367a43b6fc399655633edda1c2fa581d095664b1791badb27372d"
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 0.01,
+              "user_s": 0.01,
+              "system_s": 0.0,
+              "max_rss_kb": 8832,
+              "wall_external_s": 0.016584,
+              "stdout_sha256": "49b10c7c403367a43b6fc399655633edda1c2fa581d095664b1791badb27372d"
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 0.01,
+              "user_s": 0.0,
+              "system_s": 0.0,
+              "max_rss_kb": 8832,
+              "wall_external_s": 0.015918,
+              "stdout_sha256": "49b10c7c403367a43b6fc399655633edda1c2fa581d095664b1791badb27372d"
+            }
+          ]
+        },
+        "run_total": {
+          "wall_s": {
+            "median": 4.46,
+            "min": 4.43,
+            "max": 4.58,
+            "spread": 0.15000000000000036
+          },
+          "user_s": {
+            "median": 3.73,
+            "min": 3.71,
+            "max": 3.87,
+            "spread": 0.16000000000000014
+          },
+          "system_s": {
+            "median": 0.53,
+            "min": 0.52,
+            "max": 0.54,
+            "spread": 0.020000000000000018
+          },
+          "max_rss_kb": {
+            "median": 69512,
+            "min": 69464,
+            "max": 69692,
+            "spread": 228
+          },
+          "wall_external_s": {
+            "median": 4.4857700000000005,
+            "min": 4.447104,
+            "max": 4.607304,
+            "spread": 0.16019999999999968
+          },
+          "samples": [
+            {
+              "exit_code": 0,
+              "wall_s": 4.46,
+              "user_s": 3.73,
+              "system_s": 0.53,
+              "max_rss_kb": 69464,
+              "wall_external_s": 4.4857700000000005,
+              "stdout_sha256": ""
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 4.58,
+              "user_s": 3.87,
+              "system_s": 0.52,
+              "max_rss_kb": 69692,
+              "wall_external_s": 4.607304,
+              "stdout_sha256": ""
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 4.43,
+              "user_s": 3.71,
+              "system_s": 0.54,
+              "max_rss_kb": 69512,
+              "wall_external_s": 4.447104,
+              "stdout_sha256": ""
+            }
+          ]
+        },
+        "compare": {
+          "wall_s": {
+            "median": 0.07,
+            "min": 0.07,
+            "max": 0.07,
+            "spread": 0.0
+          },
+          "user_s": {
+            "median": 0.06,
+            "min": 0.05,
+            "max": 0.06,
+            "spread": 0.009999999999999995
+          },
+          "system_s": {
+            "median": 0.0,
+            "min": 0.0,
+            "max": 0.01,
+            "spread": 0.01
+          },
+          "max_rss_kb": {
+            "median": 9856,
+            "min": 9728,
+            "max": 9856,
+            "spread": 128
+          },
+          "wall_external_s": {
+            "median": 0.075046,
+            "min": 0.072661,
+            "max": 0.07739,
+            "spread": 0.004728999999999997
+          },
+          "samples": [
+            {
+              "exit_code": 0,
+              "wall_s": 0.07,
+              "user_s": 0.06,
+              "system_s": 0.0,
+              "max_rss_kb": 9856,
+              "wall_external_s": 0.075046,
+              "stdout_sha256": "39a8df7cf07d2812362318ab5bbf76b62f1643448c628745f255b58b18e146a1"
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 0.07,
+              "user_s": 0.06,
+              "system_s": 0.0,
+              "max_rss_kb": 9728,
+              "wall_external_s": 0.07739,
+              "stdout_sha256": "39a8df7cf07d2812362318ab5bbf76b62f1643448c628745f255b58b18e146a1"
+            },
+            {
+              "exit_code": 0,
+              "wall_s": 0.07,
+              "user_s": 0.05,
+              "system_s": 0.01,
+              "max_rss_kb": 9856,
+              "wall_external_s": 0.072661,
+              "stdout_sha256": "39a8df7cf07d2812362318ab5bbf76b62f1643448c628745f255b58b18e146a1"
+            }
+          ]
+        },
+        "stage_runs": {
+          "stage0": {
+            "wall_s": {
+              "median": 1.09,
+              "min": 1.09,
+              "max": 1.27,
+              "spread": 0.17999999999999994
+            },
+            "user_s": {
+              "median": 0.91,
+              "min": 0.9,
+              "max": 1.07,
+              "spread": 0.17000000000000004
+            },
+            "system_s": {
+              "median": 0.14,
+              "min": 0.13,
+              "max": 0.15,
+              "spread": 0.01999999999999999
+            },
+            "max_rss_kb": {
+              "median": 69380,
+              "min": 68984,
+              "max": 69416,
+              "spread": 432
+            },
+            "wall_external_s": {
+              "median": 1.094617,
+              "min": 1.092923,
+              "max": 1.273629,
+              "spread": 0.1807059999999998
+            },
+            "samples": [
+              {
+                "exit_code": 0,
+                "wall_s": 1.09,
+                "user_s": 0.91,
+                "system_s": 0.13,
+                "max_rss_kb": 68984,
+                "wall_external_s": 1.092923,
+                "stdout_sha256": "28790e8c5baabcb3a7114ef23085a55c3cb218474652a486da9891d0e1f7313a"
+              },
+              {
+                "exit_code": 0,
+                "wall_s": 1.27,
+                "user_s": 1.07,
+                "system_s": 0.15,
+                "max_rss_kb": 69380,
+                "wall_external_s": 1.273629,
+                "stdout_sha256": "28790e8c5baabcb3a7114ef23085a55c3cb218474652a486da9891d0e1f7313a"
+              },
+              {
+                "exit_code": 0,
+                "wall_s": 1.09,
+                "user_s": 0.9,
+                "system_s": 0.14,
+                "max_rss_kb": 69416,
+                "wall_external_s": 1.094617,
+                "stdout_sha256": "28790e8c5baabcb3a7114ef23085a55c3cb218474652a486da9891d0e1f7313a"
+              }
+            ]
+          },
+          "stage1": {
+            "wall_s": {
+              "median": 1.06,
+              "min": 1.01,
+              "max": 1.11,
+              "spread": 0.10000000000000009
+            },
+            "user_s": {
+              "median": 0.88,
+              "min": 0.85,
+              "max": 0.94,
+              "spread": 0.08999999999999997
+            },
+            "system_s": {
+              "median": 0.13,
+              "min": 0.11,
+              "max": 0.13,
+              "spread": 0.020000000000000004
+            },
+            "max_rss_kb": {
+              "median": 69464,
+              "min": 69368,
+              "max": 69512,
+              "spread": 144
+            },
+            "wall_external_s": {
+              "median": 1.070058,
+              "min": 1.015406,
+              "max": 1.118872,
+              "spread": 0.10346600000000006
+            },
+            "samples": [
+              {
+                "exit_code": 0,
+                "wall_s": 1.06,
+                "user_s": 0.88,
+                "system_s": 0.13,
+                "max_rss_kb": 69464,
+                "wall_external_s": 1.070058,
+                "stdout_sha256": "8c6a67e16c01b035aa9ddae7381c10f161f8de482d999953ef7687f1eaf8ae81"
+              },
+              {
+                "exit_code": 0,
+                "wall_s": 1.11,
+                "user_s": 0.94,
+                "system_s": 0.11,
+                "max_rss_kb": 69368,
+                "wall_external_s": 1.118872,
+                "stdout_sha256": "8c6a67e16c01b035aa9ddae7381c10f161f8de482d999953ef7687f1eaf8ae81"
+              },
+              {
+                "exit_code": 0,
+                "wall_s": 1.01,
+                "user_s": 0.85,
+                "system_s": 0.13,
+                "max_rss_kb": 69512,
+                "wall_external_s": 1.015406,
+                "stdout_sha256": "8c6a67e16c01b035aa9ddae7381c10f161f8de482d999953ef7687f1eaf8ae81"
+              }
+            ]
+          },
+          "stage2": {
+            "wall_s": {
+              "median": 1.14,
+              "min": 1.11,
+              "max": 1.24,
+              "spread": 0.1299999999999999
+            },
+            "user_s": {
+              "median": 0.97,
+              "min": 0.94,
+              "max": 1.06,
+              "spread": 0.1200000000000001
+            },
+            "system_s": {
+              "median": 0.13,
+              "min": 0.13,
+              "max": 0.14,
+              "spread": 0.010000000000000009
+            },
+            "max_rss_kb": {
+              "median": 68932,
+              "min": 68656,
+              "max": 69692,
+              "spread": 1036
+            },
+            "wall_external_s": {
+              "median": 1.147977,
+              "min": 1.117894,
+              "max": 1.244741,
+              "spread": 0.12684700000000015
+            },
+            "samples": [
+              {
+                "exit_code": 0,
+                "wall_s": 1.14,
+                "user_s": 0.97,
+                "system_s": 0.13,
+                "max_rss_kb": 68656,
+                "wall_external_s": 1.147977,
+                "stdout_sha256": "8fd317d3411fc93bacc2f5ed4db17f276906103606a41429773cc96415a0e1b5"
+              },
+              {
+                "exit_code": 0,
+                "wall_s": 1.11,
+                "user_s": 0.94,
+                "system_s": 0.13,
+                "max_rss_kb": 69692,
+                "wall_external_s": 1.117894,
+                "stdout_sha256": "8fd317d3411fc93bacc2f5ed4db17f276906103606a41429773cc96415a0e1b5"
+              },
+              {
+                "exit_code": 0,
+                "wall_s": 1.24,
+                "user_s": 1.06,
+                "system_s": 0.14,
+                "max_rss_kb": 68932,
+                "wall_external_s": 1.244741,
+                "stdout_sha256": "8fd317d3411fc93bacc2f5ed4db17f276906103606a41429773cc96415a0e1b5"
+              }
+            ]
+          },
+          "stage3": {
+            "wall_s": {
+              "median": 1.09,
+              "min": 1.09,
+              "max": 1.17,
+              "spread": 0.07999999999999985
+            },
+            "user_s": {
+              "median": 0.92,
+              "min": 0.9,
+              "max": 0.97,
+              "spread": 0.06999999999999995
+            },
+            "system_s": {
+              "median": 0.13,
+              "min": 0.13,
+              "max": 0.14,
+              "spread": 0.010000000000000009
+            },
+            "max_rss_kb": {
+              "median": 69008,
+              "min": 68828,
+              "max": 69396,
+              "spread": 568
+            },
+            "wall_external_s": {
+              "median": 1.096909,
+              "min": 1.09234,
+              "max": 1.174812,
+              "spread": 0.08247199999999988
+            },
+            "samples": [
+              {
+                "exit_code": 0,
+                "wall_s": 1.17,
+                "user_s": 0.97,
+                "system_s": 0.14,
+                "max_rss_kb": 69008,
+                "wall_external_s": 1.174812,
+                "stdout_sha256": "aefb643928240d793f2f7b405dc9f8fa43574d9ae01779a8879449fab38aa54c"
+              },
+              {
+                "exit_code": 0,
+                "wall_s": 1.09,
+                "user_s": 0.92,
+                "system_s": 0.13,
+                "max_rss_kb": 68828,
+                "wall_external_s": 1.096909,
+                "stdout_sha256": "aefb643928240d793f2f7b405dc9f8fa43574d9ae01779a8879449fab38aa54c"
+              },
+              {
+                "exit_code": 0,
+                "wall_s": 1.09,
+                "user_s": 0.9,
+                "system_s": 0.13,
+                "max_rss_kb": 69396,
+                "wall_external_s": 1.09234,
+                "stdout_sha256": "aefb643928240d793f2f7b405dc9f8fa43574d9ae01779a8879449fab38aa54c"
+              }
+            ]
+          }
+        }
+      },
+      "compare_deterministic": true
+    }
+  ],
+  "limitations": [
+    "single local machine, no CPU pinning/cache control/warmup",
+    "external Zircolite process startup dominates small workloads",
+    "setup/ingestion/bundle sealing and outcome cleanup excluded",
+    "validate/run/compare split only; backend execution vs parsing/manifest and comparison vs correlation are not separately instrumented",
+    "two-stage pipelines are intentionally not supported by v2 detection experiments (Phase 6.2 minimum is three stages); three-stage means two boundaries and four-stage means three boundaries",
+    "local observations only, not production throughput guarantees"
+  ]
+}

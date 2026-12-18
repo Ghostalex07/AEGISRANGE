@@ -30,6 +30,20 @@ English is the primary language for current project documentation. Historical Ph
 - [Phase 6.1 Capture Benchmark Results](phase6/benchmark-results.json) — reproducible local release measurements (environment, workloads, repetitions, RSS/report sizes)
 - [Phase 6.2 Implementation Report](phase6/phase6-2-report.md) — strict linear multi-stage pipeline diagnosis (`aegis capture diagnose`), explicit cross-stage correspondence, earliest divergence/restoration observations, tests, audit and benchmarks
 - [Phase 6.2 Pipeline Benchmark Results](phase6/pipeline-benchmark-results.json) — reproducible local multi-stage release measurements
+- [Phase 6.3 Implementation Report](phase6/phase6-3-report.md) — local Zircolite v4.11.0 detection-impact feasibility, contracts, adapter, correlation, real E2E and benchmarks (CONDITIONAL GO)
+- [Phase 6.3 Detection Benchmark Results](phase6/detection-benchmark-results.json) — reproducible local Zircolite workload measurements
+
+## Phase 6.3 local detection backend feasibility and outcome correlation (implemented; CONDITIONAL GO)
+
+- [Phase 6.3 Implementation Report](phase6/phase6-3-report.md)
+- [Local Detection Backend Evaluation](phase6/detection-backend-evaluation.md)
+- [Detection Experiment Contract](phase6/detection-experiment-contract.md)
+- [Detection Outcome Manifest](phase6/detection-outcome-manifest.md)
+- [CLI: Detection Validate, Run and Compare](phase6/cli-detection.md)
+- [Experimental Dataset and Synthetic Rules](phase6/detection-dataset.md)
+- [Detection Trust Model and Limitations](phase6/detection-trust-and-limitations.md)
+- [Detection Benchmark Methodology](phase6/detection-benchmarking.md) and [raw results](phase6/detection-benchmark-results.json)
+- [ADR-0026: local detection backend integration](decisions/0026-local-detection-backend-integration.md)
 
 ## Phase 6.2 linear multi-stage pipeline diagnosis (implemented)
 

@@ -3,6 +3,10 @@ use crate::capture::{
     CaptureValidationOutcome, CaptureValidationReport, compare_capture_bundle,
     diagnose_capture_bundle, validate_capture_bundle_any,
 };
+use crate::detection::{
+    DetectionComparisonReport, DetectionExperimentSummary, DetectionOutcome, detection_compare,
+    detection_run, detection_validate_experiment,
+};
 use crate::experiment::{ExperimentRunReport, run_experiment};
 use crate::experiment_compare::{
     ExperimentCompareFailureReport, ExperimentCompareReport, compare_experiment,
@@ -109,6 +113,12 @@ enum Command {
         #[command(subcommand)]
         command: CaptureCommand,
     },
+
+    /// Validate detection experiments, execute a pinned local backend and compare outcomes
+    Detection {
+        #[command(subcommand)]
+        command: DetectionCommand,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -140,6 +150,58 @@ enum CaptureCommand {
         /// Path to the v2 capture pipeline bundle JSON file
         #[arg(value_name = "BUNDLE")]
         bundle: PathBuf,
+
+        /// Output format
+        #[arg(long, value_enum, default_value_t = OutputFormat::Text)]
+        format: OutputFormat,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum DetectionCommand {
+    /// Validate a detection experiment, pipeline bundle and ruleset without executing any backend
+    Validate {
+        /// Path to the detection experiment JSON file
+        #[arg(value_name = "EXPERIMENT")]
+        experiment: PathBuf,
+
+        /// Output format
+        #[arg(long, value_enum, default_value_t = OutputFormat::Text)]
+        format: OutputFormat,
+    },
+
+    /// Execute the pinned local backend on one verified capture stage and publish an outcome manifest
+    Run {
+        /// Path to the detection experiment JSON file
+        #[arg(value_name = "EXPERIMENT")]
+        experiment: PathBuf,
+
+        /// Pipeline stage identifier to execute
+        #[arg(long, value_name = "STAGE")]
+        stage: String,
+
+        /// New output path for the canonical outcome manifest
+        #[arg(long, value_name = "OUTCOME")]
+        outcome: PathBuf,
+
+        /// Trusted local pinned Zircolite executable path
+        #[arg(long, value_name = "BACKEND")]
+        backend: PathBuf,
+
+        /// Output format
+        #[arg(long, value_enum, default_value_t = OutputFormat::Text)]
+        format: OutputFormat,
+    },
+
+    /// Compare bound stage outcomes and correlate observed rule changes with pipeline diagnosis
+    Compare {
+        /// Path to the detection experiment JSON file
+        #[arg(value_name = "EXPERIMENT")]
+        experiment: PathBuf,
+
+        /// Outcome file for a stage, repeated as STAGE=FILE
+        #[arg(long = "outcome", value_name = "STAGE=FILE", required = true)]
+        outcomes: Vec<String>,
 
         /// Output format
         #[arg(long, value_enum, default_value_t = OutputFormat::Text)]
@@ -394,6 +456,7 @@ where
         Command::Experiment { command } => run_experiment_command(stdout, stderr, command),
         Command::Store { command } => run_store_command(stdout, stderr, command),
         Command::Capture { command } => run_capture_command(stdout, stderr, command),
+        Command::Detection { command } => run_detection_command(stdout, stderr, command),
     }
 }
 
@@ -2020,6 +2083,415 @@ fn run_verify_replay_command(
         }
     };
     write_rendered_output(stdout, stderr, exit_code, &rendered)
+}
+
+fn render_detection_experiment_summary(
+    format: OutputFormat,
+    summary: &DetectionExperimentSummary,
+) -> io::Result<String> {
+    use std::fmt::Write as _;
+    match format {
+        OutputFormat::Json => {
+            let mut rendered = serde_json::to_string(summary).map_err(io::Error::other)?;
+            rendered.push('\n');
+            Ok(rendered)
+        }
+        OutputFormat::Text => {
+            let mut rendered = String::new();
+            writeln!(rendered, "report_contract: {}", summary.experiment_contract)
+                .map_err(io::Error::other)?;
+            writeln!(
+                rendered,
+                "status: {}",
+                sanitize_report_text(&summary.status)
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                rendered,
+                "experiment_id: {}",
+                sanitize_report_text(&summary.experiment_id)
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                rendered,
+                "experiment_hash: {}",
+                sanitize_report_text(&summary.experiment_hash)
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                rendered,
+                "pipeline_id: {}",
+                sanitize_report_text(&summary.pipeline_id)
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                rendered,
+                "pipeline_bundle_id: {}",
+                sanitize_report_text(&summary.pipeline_bundle_id)
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                rendered,
+                "pipeline_bundle_hash: {}",
+                sanitize_report_text(&summary.pipeline_bundle_hash)
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                rendered,
+                "ruleset_hash: {}",
+                sanitize_report_text(&summary.ruleset_hash)
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                rendered,
+                "backend: {} {} config={} config_hash={}",
+                sanitize_report_text(&summary.backend_name),
+                sanitize_report_text(&summary.backend_version),
+                sanitize_report_text(&summary.backend_config),
+                sanitize_report_text(&summary.backend_config_hash),
+            )
+            .map_err(io::Error::other)?;
+            writeln!(rendered, "stages:").map_err(io::Error::other)?;
+            for stage in &summary.stages {
+                writeln!(rendered, "  stage_id={} ingestion_id={} verification_level={} state={} records={} empty_lines={}",
+                    sanitize_report_text(&stage.stage_id),
+                    sanitize_report_text(&stage.ingestion_id),
+                    sanitize_report_text(&stage.verification_level),
+                    sanitize_report_text(&stage.ingestion_state),
+                    stage.record_count,
+                    stage.empty_line_count,
+                ).map_err(io::Error::other)?;
+            }
+            render_capture_limits(&mut rendered, &summary.limitations)?;
+            Ok(rendered)
+        }
+    }
+}
+
+fn render_detection_outcome(
+    format: OutputFormat,
+    outcome: &DetectionOutcome,
+) -> io::Result<String> {
+    use std::fmt::Write as _;
+    match format {
+        OutputFormat::Json => {
+            let mut rendered = serde_json::to_string(outcome).map_err(io::Error::other)?;
+            rendered.push('\n');
+            Ok(rendered)
+        }
+        OutputFormat::Text => {
+            let mut rendered = String::new();
+            writeln!(rendered, "report_contract: {}", outcome.outcome_contract)
+                .map_err(io::Error::other)?;
+            writeln!(
+                rendered,
+                "outcome_id: {}",
+                sanitize_report_text(&outcome.outcome_id)
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                rendered,
+                "status: {}",
+                sanitize_report_text(&outcome.status)
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                rendered,
+                "experiment_id: {}",
+                sanitize_report_text(&outcome.experiment_id)
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                rendered,
+                "stage_id: {}",
+                sanitize_report_text(&outcome.stage_id)
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                rendered,
+                "ingestion_id: {}",
+                sanitize_report_text(&outcome.ingestion_id)
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                rendered,
+                "backend: {} {} scan_status={} exit_code={}",
+                sanitize_report_text(&outcome.backend_name),
+                sanitize_report_text(&outcome.backend_version),
+                sanitize_report_text(&outcome.backend_scan_status),
+                outcome.backend_exit_code,
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                rendered,
+                "backend_config_hash: {}",
+                sanitize_report_text(&outcome.backend_config_hash)
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                rendered,
+                "backend_executable_hash: {}",
+                sanitize_report_text(&outcome.backend_executable_hash)
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                rendered,
+                "ruleset_hash: {}",
+                sanitize_report_text(&outcome.ruleset_hash)
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                rendered,
+                "pipeline_bundle_id: {}",
+                sanitize_report_text(&outcome.pipeline_bundle_id)
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                rendered,
+                "pipeline_bundle_hash: {}",
+                sanitize_report_text(&outcome.pipeline_bundle_hash)
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                rendered,
+                "input_evidence_hash: {}",
+                sanitize_report_text(&outcome.input_evidence_hash)
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                rendered,
+                "input_projection_hash: {}",
+                sanitize_report_text(&outcome.input_projection_hash)
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                rendered,
+                "input_projection_bytes: {}",
+                outcome.input_projection_bytes
+            )
+            .map_err(io::Error::other)?;
+            writeln!(rendered, "record_count: {}", outcome.record_count)
+                .map_err(io::Error::other)?;
+            writeln!(rendered, "empty_line_count: {}", outcome.empty_line_count)
+                .map_err(io::Error::other)?;
+            writeln!(
+                rendered,
+                "matched_rule_count: {}",
+                outcome.matched_rule_count
+            )
+            .map_err(io::Error::other)?;
+            writeln!(rendered, "total_matches: {}", outcome.total_matches)
+                .map_err(io::Error::other)?;
+            writeln!(rendered, "rule_error_count: {}", outcome.rule_error_count)
+                .map_err(io::Error::other)?;
+            writeln!(rendered, "rules:").map_err(io::Error::other)?;
+            for rule in &outcome.rules {
+                writeln!(
+                    rendered,
+                    "  rule_id={} match_count={} matched_record_indices={:?}",
+                    sanitize_report_text(&rule.rule_id),
+                    rule.match_count,
+                    rule.matched_record_indices,
+                )
+                .map_err(io::Error::other)?;
+            }
+            render_capture_limits(&mut rendered, &outcome.limitations)?;
+            if !outcome.diagnostics.is_empty() {
+                writeln!(rendered, "diagnostics:").map_err(io::Error::other)?;
+                for diagnostic in &outcome.diagnostics {
+                    writeln!(rendered, "  - {}", sanitize_report_text(diagnostic))
+                        .map_err(io::Error::other)?;
+                }
+            }
+            Ok(rendered)
+        }
+    }
+}
+
+fn render_detection_comparison(
+    format: OutputFormat,
+    report: &DetectionComparisonReport,
+) -> io::Result<String> {
+    use std::fmt::Write as _;
+    match format {
+        OutputFormat::Json => {
+            let mut rendered = serde_json::to_string(report).map_err(io::Error::other)?;
+            rendered.push('\n');
+            Ok(rendered)
+        }
+        OutputFormat::Text => {
+            let mut rendered = String::new();
+            writeln!(rendered, "report_contract: {}", report.report_contract)
+                .map_err(io::Error::other)?;
+            writeln!(rendered, "status: {}", sanitize_report_text(&report.status))
+                .map_err(io::Error::other)?;
+            writeln!(
+                rendered,
+                "experiment_id: {}",
+                sanitize_report_text(&report.experiment_id)
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                rendered,
+                "experiment_hash: {}",
+                sanitize_report_text(&report.experiment_hash)
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                rendered,
+                "pipeline_id: {}",
+                sanitize_report_text(&report.pipeline_id)
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                rendered,
+                "ruleset_hash: {}",
+                sanitize_report_text(&report.ruleset_hash)
+            )
+            .map_err(io::Error::other)?;
+            writeln!(
+                rendered,
+                "backend: {} {} config_hash={}",
+                sanitize_report_text(&report.backend_name),
+                sanitize_report_text(&report.backend_version),
+                sanitize_report_text(&report.backend_config_hash),
+            )
+            .map_err(io::Error::other)?;
+            writeln!(rendered, "stages:").map_err(io::Error::other)?;
+            for stage in &report.stages {
+                writeln!(
+                    rendered,
+                    "  stage_id={} outcome_id={} status={} matched_rule_count={} total_matches={}",
+                    sanitize_report_text(&stage.stage_id),
+                    sanitize_report_text(&stage.outcome_id),
+                    sanitize_report_text(&stage.status),
+                    stage.matched_rule_count,
+                    stage.total_matches,
+                )
+                .map_err(io::Error::other)?;
+            }
+            let s = &report.summary;
+            writeln!(rendered, "summary: boundary_count={} rule_change_entries={} changed_rule_boundaries={} preserved_matches={} lost_matches={} gained_matches={} lost_without_correspondence={} gained_without_correspondence={} ambiguous_correspondence={}",
+                s.boundary_count, s.rule_change_entries, s.changed_rule_boundaries,
+                s.preserved_matches, s.lost_matches, s.gained_matches,
+                s.lost_without_correspondence, s.gained_without_correspondence, s.ambiguous_correspondence,
+            ).map_err(io::Error::other)?;
+            writeln!(
+                rendered,
+                "rule_changes_truncated: {}",
+                report.rule_changes_truncated
+            )
+            .map_err(io::Error::other)?;
+            writeln!(rendered, "rule_changes:").map_err(io::Error::other)?;
+            for change in &report.rule_changes {
+                writeln!(rendered, "  boundary_id={} from_stage={} to_stage={} rule_id={} changed={} from_match_count={} to_match_count={} preserved={} lost={} gained={} lost_without_correspondence={} gained_without_correspondence={} ambiguous={} telemetry_codes={:?}",
+                    sanitize_report_text(&change.boundary_id),
+                    sanitize_report_text(&change.from_stage_id),
+                    sanitize_report_text(&change.to_stage_id),
+                    sanitize_report_text(&change.rule_id),
+                    change.changed,
+                    change.from_match_count,
+                    change.to_match_count,
+                    change.preserved_matches,
+                    change.lost_matches,
+                    change.gained_matches,
+                    change.lost_without_correspondence,
+                    change.gained_without_correspondence,
+                    change.ambiguous_correspondence,
+                    change.telemetry_observation_codes,
+                ).map_err(io::Error::other)?;
+            }
+            render_capture_limits(&mut rendered, &report.limitations)?;
+            Ok(rendered)
+        }
+    }
+}
+
+fn run_detection_command(
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+    command: DetectionCommand,
+) -> u8 {
+    let (result, format) = match command {
+        DetectionCommand::Validate { experiment, format } => (
+            detection_validate_experiment(&experiment)
+                .map(|summary| DetectionOutput::Summary(Box::new(summary))),
+            format,
+        ),
+        DetectionCommand::Run {
+            experiment,
+            stage,
+            outcome,
+            backend,
+            format,
+        } => (
+            detection_run(&experiment, &stage, &outcome, &backend)
+                .map(|outcome| DetectionOutput::Outcome(Box::new(outcome))),
+            format,
+        ),
+        DetectionCommand::Compare {
+            experiment,
+            outcomes,
+            format,
+        } => {
+            let mut map = std::collections::BTreeMap::new();
+            for entry in outcomes {
+                let Some((stage, path)) = entry.split_once('=') else {
+                    let _ = write_validation_error(
+                        stderr,
+                        "DETECTION_USAGE",
+                        "--outcome must be STAGE=FILE",
+                    );
+                    return 2;
+                };
+                if stage.is_empty()
+                    || path.is_empty()
+                    || map.insert(stage.to_owned(), PathBuf::from(path)).is_some()
+                {
+                    let _ = write_validation_error(
+                        stderr,
+                        "DETECTION_USAGE",
+                        "--outcome entries must have unique non-empty STAGE and FILE",
+                    );
+                    return 2;
+                }
+            }
+            (
+                detection_compare(&experiment, &map)
+                    .map(|report| DetectionOutput::Comparison(Box::new(report))),
+                format,
+            )
+        }
+    };
+    match result {
+        Ok(output) => {
+            let rendered = match output {
+                DetectionOutput::Summary(summary) => {
+                    render_detection_experiment_summary(format, &summary)
+                }
+                DetectionOutput::Outcome(outcome) => render_detection_outcome(format, &outcome),
+                DetectionOutput::Comparison(report) => render_detection_comparison(format, &report),
+            };
+            match rendered {
+                Ok(rendered) => write_rendered_output(stdout, stderr, EXIT_OK, &rendered),
+                Err(error) => {
+                    let _ = write_stdout_failure(stderr, &error);
+                    EXIT_IO
+                }
+            }
+        }
+        Err(error) => {
+            let exit_code = error.exit_code();
+            let _ = write_validation_error(stderr, error.code(), &error.to_string());
+            exit_code
+        }
+    }
+}
+
+enum DetectionOutput {
+    Summary(Box<DetectionExperimentSummary>),
+    Outcome(Box<DetectionOutcome>),
+    Comparison(Box<DetectionComparisonReport>),
 }
 
 #[derive(Debug)]

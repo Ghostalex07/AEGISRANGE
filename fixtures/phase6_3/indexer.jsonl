@@ -1,0 +1,6 @@
+{"Timestamp":"2026-01-01T00:00:00Z","Computer":"host1","Channel":"Security","EventID":4624,"CommandLine":"login","username":"alice","action":"login_success","file_path":"/tmp/normal.txt"}
+{"Timestamp":"2026-01-01T00:00:02Z","Computer":"host1","Channel":"Security","EventID":4624,"CommandLine":"benign","username":"root","action":"process_start","file_path":"/tmp/secret.txt"}
+{"Timestamp":"2026-01-01T00:00:01Z","Computer":"host1","Channel":"Security","EventID":4625,"CommandLine":"login","username":"bob","action":"login_failure","file_path":"/tmp/normal.txt"}
+{"Timestamp":"2026-01-01T00:00:03Z","Computer":"host1","Channel":"Security","EventID":4688,"CommandLine":"evi","username":"carol","action":"process_start","file_path":"/tmp/normal.txt"}
+{"Timestamp":"2026-01-01T00:00:04Z","Computer":"host1","Channel":"Security","EventID":4688,"CommandLine":"benign","username":"dave","action":"process_start","file_path":"/tmp/normal.txt"}
+{"Timestamp":"2026-01-01T00:00:04Z","Computer":"host1","Channel":"Security","EventID":4688,"CommandLine":"benign","username":"dave","action":"process_start","file_path":"/tmp/normal.txt"}

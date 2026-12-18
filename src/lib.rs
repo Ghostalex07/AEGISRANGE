@@ -3,6 +3,7 @@
 pub mod capture;
 pub mod capture_pipeline;
 pub mod cli;
+pub mod detection;
 pub mod event;
 pub mod experiment;
 pub mod experiment_compare;

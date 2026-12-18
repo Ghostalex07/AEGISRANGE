@@ -47,6 +47,7 @@ Repository: https://github.com/Ghostalex07/AEGISRANGE/security/advisories/new
 - [Phase 6.1 capture comparison report](docs/phase6/phase6-1-report.md)
 - [Phase 6.1 capture bundle/trust/CLI documentation](docs/phase6/capture-bundle-format.md)
 - [Phase 6.1 capture benchmark results](docs/phase6/benchmark-results.json)
+- **Phase 6.3 local detection backend (conditional, opt-in):** `aegis detection validate|run|compare` is local/read-only except explicit `run`, requires operator-supplied trusted Zircolite v4.11.0 executable path (`--backend`), verifies version/config hashes, runs with structured process invocation in a private temp directory, never executes bundle-provided executables/shell, validates backend output strictly, excludes raw event payloads/paths from manifests, and labels partial/incomplete/unsupported outcomes separately. Zircolite is LGPL-3.0-or-later external software not vendored; executable/rule hashes are consistency metadata, not signatures/trust roots. Real execution evidence and benchmark limits are recorded in `docs/phase6/phase6-3-report.md`; CONDITIONAL GO, not production certification.
 - [Phase 6.2 multi-stage diagnosis report](docs/phase6/phase6-2-report.md)
 - [Phase 6.2 pipeline bundle/CLI/semantics/trust documentation](docs/phase6/pipeline-bundle-format.md)
 - [Phase 6.2 pipeline benchmark results](docs/phase6/pipeline-benchmark-results.json)

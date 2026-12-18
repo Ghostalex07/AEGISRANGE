@@ -710,6 +710,97 @@ pub fn validate_pipeline_bundle(
     validate_pipeline_bundle_bytes(path, &bytes)
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct DetectionStageInfo {
+    pub stage_id: String,
+    pub store_path: PathBuf,
+    pub ingestion_id: String,
+    pub summary: CaptureStageSummary,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct DetectionLinkInfo {
+    pub from_record: u64,
+    pub to_record: u64,
+    pub ambiguous: bool,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct DetectionBoundaryInfo {
+    pub boundary_id: String,
+    pub from_stage_id: String,
+    pub to_stage_id: String,
+    pub links: Vec<DetectionLinkInfo>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct DetectionPipelineInfo {
+    pub bundle_id: String,
+    pub bundle_hash: String,
+    pub pipeline_id: String,
+    pub stages: Vec<DetectionStageInfo>,
+    pub boundaries: Vec<DetectionBoundaryInfo>,
+}
+
+pub(crate) fn inspect_pipeline_for_detection(
+    path: &Path,
+) -> Result<DetectionPipelineInfo, CaptureError> {
+    let prepared = prepare_pipeline(path)?;
+    let stages = prepared
+        .parsed
+        .stages
+        .iter()
+        .zip(prepared.stages.iter())
+        .map(|(spec, data)| DetectionStageInfo {
+            stage_id: spec.stage_id.clone(),
+            store_path: resolve_store_path(path, &spec.store_path),
+            ingestion_id: spec.ingestion_id.clone(),
+            summary: data.summary.clone(),
+        })
+        .collect();
+    let boundaries = prepared
+        .parsed
+        .boundaries
+        .iter()
+        .map(|boundary| {
+            let mut key_sources: BTreeMap<&str, BTreeSet<u64>> = BTreeMap::new();
+            for link in &boundary.links {
+                key_sources
+                    .entry(link.key.as_str())
+                    .or_default()
+                    .insert(link.from_record);
+            }
+            let ambiguous_keys: BTreeSet<&str> = key_sources
+                .iter()
+                .filter(|(_, sources)| sources.len() > 1)
+                .map(|(key, _)| *key)
+                .collect();
+            let links = boundary
+                .links
+                .iter()
+                .map(|link| DetectionLinkInfo {
+                    from_record: link.from_record,
+                    to_record: link.to_record,
+                    ambiguous: ambiguous_keys.contains(link.key.as_str()),
+                })
+                .collect();
+            DetectionBoundaryInfo {
+                boundary_id: boundary.boundary_id.clone(),
+                from_stage_id: boundary.from_stage.clone(),
+                to_stage_id: boundary.to_stage.clone(),
+                links,
+            }
+        })
+        .collect();
+    Ok(DetectionPipelineInfo {
+        bundle_id: prepared.parsed.bundle_id,
+        bundle_hash: prepared.parsed.bundle_hash,
+        pipeline_id: prepared.parsed.pipeline_id,
+        stages,
+        boundaries,
+    })
+}
+
 /// Auto-detect a v1 two-stage or v2 multi-stage bundle from a single read.
 pub fn validate_capture_bundle_any(path: &Path) -> Result<CaptureValidationOutcome, CaptureError> {
     let bytes = read_bundle_file(path)?;

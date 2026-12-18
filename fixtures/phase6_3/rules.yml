@@ -1,0 +1,94 @@
+title: Evil CommandLine
+id: 10000000-0000-0000-0000-000000000001
+status: experimental
+description: Synthetic process command detection
+author: AEGISRANGE
+date: 2026-12-18
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  selection:
+    CommandLine|contains: evil
+  condition: selection
+falsepositives:
+  - None
+level: high
+tags:
+  - attack.execution
+---
+title: Root User Activity
+id: 10000000-0000-0000-0000-000000000002
+status: experimental
+description: Synthetic root user detection
+author: AEGISRANGE
+date: 2026-12-18
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  selection:
+    User: root
+  condition: selection
+falsepositives:
+  - None
+level: medium
+tags:
+  - attack.privilege_escalation
+---
+title: Bob User Activity
+id: 10000000-0000-0000-0000-000000000003
+status: experimental
+description: Synthetic bob user detection
+author: AEGISRANGE
+date: 2026-12-18
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  selection:
+    User: bob
+  condition: selection
+falsepositives:
+  - None
+level: medium
+tags:
+  - attack.discovery
+---
+title: Normalized Bob Username
+id: 10000000-0000-0000-0000-000000000004
+status: experimental
+description: Synthetic normalized username detection
+author: AEGISRANGE
+date: 2026-12-18
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  selection:
+    username: bob
+  condition: selection
+falsepositives:
+  - None
+level: medium
+tags:
+  - attack.discovery
+---
+title: Login Failure
+id: 10000000-0000-0000-0000-000000000005
+status: experimental
+description: Synthetic login failure detection
+author: AEGISRANGE
+date: 2026-12-18
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  selection:
+    action: login_failure
+  condition: selection
+falsepositives:
+  - None
+level: low
+tags:
+  - attack.initial_access

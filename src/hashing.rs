@@ -305,3 +305,91 @@ pub(crate) fn is_valid_blake3_hash(value: &str) -> bool {
             .bytes()
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
+
+const DOMAIN_DETECTION_EXPERIMENT_HASH: &[u8] = b"aegis.detection.experiment-hash.v1\0";
+const DOMAIN_DETECTION_EXPERIMENT_ID: &[u8] = b"aegis.detection.experiment-id.v1\0";
+const DOMAIN_DETECTION_BACKEND_CONFIG: &[u8] = b"aegis.detection.backend-config.v1\0";
+const DOMAIN_DETECTION_RULESET: &[u8] = b"aegis.detection.ruleset.v1\0";
+const DOMAIN_DETECTION_INPUT: &[u8] = b"aegis.detection.input.v1\0";
+const DOMAIN_DETECTION_OUTCOME_HASH: &[u8] = b"aegis.detection.outcome-hash.v1\0";
+const DOMAIN_DETECTION_OUTCOME_ID: &[u8] = b"aegis.detection.outcome-id.v1\0";
+const DOMAIN_DETECTION_BACKEND_EXECUTABLE: &[u8] = b"aegis.detection.backend-executable.v1\0";
+
+pub fn detection_experiment_hash(canonical_body_bytes: &[u8]) -> String {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(DOMAIN_DETECTION_EXPERIMENT_HASH);
+    hasher.update(canonical_body_bytes);
+    prefixed_hex(&hasher.finalize())
+}
+
+pub fn detection_experiment_id(experiment_hash_value: &str) -> String {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(DOMAIN_DETECTION_EXPERIMENT_ID);
+    update_length_prefixed(&mut hasher, experiment_hash_value.as_bytes());
+    let digest = hasher.finalize();
+    let hex = digest.to_hex();
+    format!("det_{}", &hex.as_str()[..32])
+}
+
+pub fn detection_backend_config_hash(config_id: &str) -> String {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(DOMAIN_DETECTION_BACKEND_CONFIG);
+    update_length_prefixed(&mut hasher, config_id.as_bytes());
+    prefixed_hex(&hasher.finalize())
+}
+
+pub fn detection_ruleset_hash(bytes: &[u8]) -> String {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(DOMAIN_DETECTION_RULESET);
+    hasher.update(bytes);
+    prefixed_hex(&hasher.finalize())
+}
+
+pub struct DetectionInputHasher {
+    inner: blake3::Hasher,
+}
+
+impl DetectionInputHasher {
+    pub fn new() -> Self {
+        let mut inner = blake3::Hasher::new();
+        inner.update(DOMAIN_DETECTION_INPUT);
+        Self { inner }
+    }
+
+    pub fn update(&mut self, bytes: &[u8]) {
+        self.inner.update(bytes);
+    }
+
+    pub fn finalize(self) -> String {
+        prefixed_hex(&self.inner.finalize())
+    }
+}
+
+impl Default for DetectionInputHasher {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+pub fn detection_outcome_hash(canonical_body_bytes: &[u8]) -> String {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(DOMAIN_DETECTION_OUTCOME_HASH);
+    hasher.update(canonical_body_bytes);
+    prefixed_hex(&hasher.finalize())
+}
+
+pub fn detection_outcome_id(outcome_hash_value: &str) -> String {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(DOMAIN_DETECTION_OUTCOME_ID);
+    update_length_prefixed(&mut hasher, outcome_hash_value.as_bytes());
+    let digest = hasher.finalize();
+    let hex = digest.to_hex();
+    format!("out_{}", &hex.as_str()[..32])
+}
+
+pub fn detection_backend_executable_hash(bytes: &[u8]) -> String {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(DOMAIN_DETECTION_BACKEND_EXECUTABLE);
+    hasher.update(bytes);
+    prefixed_hex(&hasher.finalize())
+}

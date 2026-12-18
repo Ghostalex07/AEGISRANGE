@@ -30,8 +30,21 @@ English is the primary language for current project documentation. Historical Ph
 - [Phase 6.1 Capture Benchmark Results](phase6/benchmark-results.json) — reproducible local release measurements (environment, workloads, repetitions, RSS/report sizes)
 - [Phase 6.2 Implementation Report](phase6/phase6-2-report.md) — strict linear multi-stage pipeline diagnosis (`aegis capture diagnose`), explicit cross-stage correspondence, earliest divergence/restoration observations, tests, audit and benchmarks
 - [Phase 6.2 Pipeline Benchmark Results](phase6/pipeline-benchmark-results.json) — reproducible local multi-stage release measurements
+- [Phase 6.4 Implementation Report](phase6/phase6-6-report.md) — optional Bubblewrap/prlimit detection backend isolation, trust hardening, adversarial validation, real trusted/isolated validation and benchmarks
+- [Phase 6.4 Isolation Benchmark Results](phase6/isolation-benchmark-results.json) — trusted vs isolated local release measurements
 - [Phase 6.3 Implementation Report](phase6/phase6-3-report.md) — local Zircolite v4.11.0 detection-impact feasibility, contracts, adapter, correlation, real E2E and benchmarks (CONDITIONAL GO)
 - [Phase 6.3 Detection Benchmark Results](phase6/detection-benchmark-results.json) — reproducible local Zircolite workload measurements
+
+## Phase 6.4 detection backend isolation, trust hardening and adversarial validation (implemented)
+
+- [Phase 6.4 Implementation Report](phase6/phase6-6-report.md)
+- [Backend Isolation Design](phase6/backend-isolation-design.md)
+- [Backend Execution Trust Model](phase6/backend-execution-trust-model.md)
+- [Linux Isolation Requirements](phase6/linux-isolation-requirements.md)
+- [CLI Detection Isolation Guide](phase6/cli-detection-isolation.md)
+- [Adversarial Testing Guide](phase6/adversarial-testing-guide.md)
+- [Isolation Benchmarking](phase6/isolation-benchmarking.md) and [raw results](phase6/isolation-benchmark-results.json)
+- [ADR-0027: detection backend isolation and trust hardening](decisions/0027-detection-backend-isolation-and-trust-hardening.md)
 
 ## Phase 6.3 local detection backend feasibility and outcome correlation (implemented; CONDITIONAL GO)
 

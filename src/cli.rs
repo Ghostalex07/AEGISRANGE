@@ -4,8 +4,9 @@ use crate::capture::{
     diagnose_capture_bundle, validate_capture_bundle_any,
 };
 use crate::detection::{
-    DetectionComparisonReport, DetectionExperimentSummary, DetectionOutcome, detection_compare,
-    detection_run, detection_validate_experiment,
+    DetectionComparisonReport, DetectionExperimentSummary, DetectionIsolationLimits,
+    DetectionIsolationMode, DetectionOutcome, DetectionRunOptions, detection_compare,
+    detection_run_with_options, detection_validate_experiment,
 };
 use crate::experiment::{ExperimentRunReport, run_experiment};
 use crate::experiment_compare::{
@@ -157,6 +158,21 @@ enum CaptureCommand {
     },
 }
 
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum DetectionIsolationArg {
+    Trusted,
+    Isolated,
+}
+
+impl From<DetectionIsolationArg> for DetectionIsolationMode {
+    fn from(value: DetectionIsolationArg) -> Self {
+        match value {
+            DetectionIsolationArg::Trusted => DetectionIsolationMode::Trusted,
+            DetectionIsolationArg::Isolated => DetectionIsolationMode::Isolated,
+        }
+    }
+}
+
 #[derive(Debug, Subcommand)]
 enum DetectionCommand {
     /// Validate a detection experiment, pipeline bundle and ruleset without executing any backend
@@ -187,6 +203,42 @@ enum DetectionCommand {
         /// Trusted local pinned Zircolite executable path
         #[arg(long, value_name = "BACKEND")]
         backend: PathBuf,
+
+        /// Backend execution isolation mode; isolated fails closed when prerequisites are unavailable
+        #[arg(long, value_enum, default_value_t = DetectionIsolationArg::Trusted)]
+        isolation: DetectionIsolationArg,
+
+        /// Wall-clock timeout for backend execution in seconds
+        #[arg(long, value_name = "SECONDS", default_value_t = 120, value_parser = clap::value_parser!(u64).range(1..=3600))]
+        timeout_seconds: u64,
+
+        /// Isolated-mode address-space limit in MiB
+        #[arg(long, value_name = "MIB", default_value_t = 1024, value_parser = clap::value_parser!(u64).range(128..=4096))]
+        sandbox_memory_mib: u64,
+
+        /// Isolated-mode CPU time limit in seconds
+        #[arg(long, value_name = "SECONDS", default_value_t = 300, value_parser = clap::value_parser!(u64).range(1..=3600))]
+        sandbox_cpu_seconds: u64,
+
+        /// Isolated-mode per-file size limit in MiB
+        #[arg(long, value_name = "MIB", default_value_t = 32, value_parser = clap::value_parser!(u64).range(1..=256))]
+        sandbox_file_size_mib: u64,
+
+        /// Isolated-mode open file descriptor limit
+        #[arg(long, value_name = "COUNT", default_value_t = 256, value_parser = clap::value_parser!(u64).range(32..=4096))]
+        sandbox_open_files: u64,
+
+        /// Isolated-mode process limit inside the sandbox
+        #[arg(long, value_name = "COUNT", default_value_t = 256, value_parser = clap::value_parser!(u64).range(32..=4096))]
+        sandbox_max_processes: u64,
+
+        /// Isolated-mode writable workspace byte limit in MiB
+        #[arg(long, value_name = "MIB", default_value_t = 64, value_parser = clap::value_parser!(u64).range(4..=1024))]
+        sandbox_workspace_mib: u64,
+
+        /// Isolated-mode writable workspace file count limit
+        #[arg(long, value_name = "COUNT", default_value_t = 256, value_parser = clap::value_parser!(u64).range(16..=4096))]
+        sandbox_max_workspace_files: u64,
 
         /// Output format
         #[arg(long, value_enum, default_value_t = OutputFormat::Text)]
@@ -2270,6 +2322,32 @@ fn render_detection_outcome(
                 outcome.input_projection_bytes
             )
             .map_err(io::Error::other)?;
+            if let Some(profile) = &outcome.execution_profile {
+                writeln!(
+                    rendered,
+                    "execution_profile: isolation={} mechanism={} version={} profile={} network_isolated={} private_tmp={}",
+                    sanitize_report_text(&profile.isolation),
+                    sanitize_report_text(&profile.mechanism),
+                    sanitize_report_text(&profile.mechanism_version),
+                    sanitize_report_text(&profile.profile),
+                    profile.network_isolated,
+                    profile.private_tmp,
+                )
+                .map_err(io::Error::other)?;
+                writeln!(
+                    rendered,
+                    "execution_limits: timeout_seconds={} cpu_seconds={} memory_bytes={} file_size_bytes={} open_files={} max_processes={} workspace_bytes={} max_workspace_files={}",
+                    profile.wall_timeout_seconds,
+                    profile.resource_limits.cpu_seconds,
+                    profile.resource_limits.memory_bytes,
+                    profile.resource_limits.file_size_bytes,
+                    profile.resource_limits.open_files,
+                    profile.resource_limits.max_processes,
+                    profile.resource_limits.workspace_bytes,
+                    profile.resource_limits.max_workspace_files,
+                )
+                .map_err(io::Error::other)?;
+            }
             writeln!(rendered, "record_count: {}", outcome.record_count)
                 .map_err(io::Error::other)?;
             writeln!(rendered, "empty_line_count: {}", outcome.empty_line_count)
@@ -2423,12 +2501,35 @@ fn run_detection_command(
             stage,
             outcome,
             backend,
+            isolation,
+            timeout_seconds,
+            sandbox_memory_mib,
+            sandbox_cpu_seconds,
+            sandbox_file_size_mib,
+            sandbox_open_files,
+            sandbox_max_processes,
+            sandbox_workspace_mib,
+            sandbox_max_workspace_files,
             format,
-        } => (
-            detection_run(&experiment, &stage, &outcome, &backend)
-                .map(|outcome| DetectionOutput::Outcome(Box::new(outcome))),
-            format,
-        ),
+        } => {
+            let options = DetectionRunOptions {
+                timeout_seconds,
+                isolation: isolation.into(),
+                limits: DetectionIsolationLimits {
+                    cpu_seconds: sandbox_cpu_seconds,
+                    memory_bytes: sandbox_memory_mib * 1024 * 1024,
+                    file_size_bytes: sandbox_file_size_mib * 1024 * 1024,
+                    open_files: sandbox_open_files,
+                    max_processes: sandbox_max_processes,
+                    workspace_bytes: sandbox_workspace_mib * 1024 * 1024,
+                    max_workspace_files: sandbox_max_workspace_files,
+                },
+            };
+            let result =
+                detection_run_with_options(&experiment, &stage, &outcome, &backend, &options)
+                    .map(|outcome| DetectionOutput::Outcome(Box::new(outcome)));
+            (result, format)
+        }
         DetectionCommand::Compare {
             experiment,
             outcomes,

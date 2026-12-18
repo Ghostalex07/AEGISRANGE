@@ -3,6 +3,15 @@ use crate::capture_pipeline::{
     CaptureDiagnosisReport, DetectionPipelineInfo, DetectionStageInfo, diagnose_capture_bundle,
     inspect_pipeline_for_detection,
 };
+pub use crate::detection_isolation::{
+    DetectionExecutionProfile, DetectionIsolationLimits, DetectionIsolationMode,
+    DetectionRunOptions,
+};
+use crate::detection_isolation::{
+    ISOLATED_FILESYSTEM_MODEL, ISOLATED_NETWORK_MODEL, ISOLATION_PROFILE_BWRAP_V1,
+    IsolatedLaunchInput, SUPPORTED_BWRAP_VERSION, SUPPORTED_PRLIMIT_VERSION, build_isolated_launch,
+    discover_isolation_tools, parse_tool_versions,
+};
 use crate::experiment_contract::{JsonValue, canonicalize_json_value, parse_json_value};
 use crate::experiment_verify::{equivalent_path, store_sidecars};
 use crate::hashing::{
@@ -30,6 +39,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const DETECTION_EXPERIMENT_CONTRACT: &str = "aegis.detection.experiment/v1";
 pub const DETECTION_OUTCOME_CONTRACT: &str = "aegis.detection.outcome/v1";
+pub const DETECTION_OUTCOME_CONTRACT_V2: &str = "aegis.detection.outcome/v2";
 pub const DETECTION_COMPARISON_REPORT_CONTRACT: &str = "aegis.detection.comparison-report/v1";
 pub const DETECTION_BACKEND_NAME: &str = "zircolite";
 pub const DETECTION_BACKEND_VERSION: &str = "4.11.0";
@@ -94,6 +104,17 @@ const OUTCOME_FIELDS: &[&str] = &[
     "limitations",
 ];
 
+const ISOLATED_DETECTION_LIMITATIONS: &[&str] = &[
+    "Detection outcome manifests describe the external backend's observed output for the tested rule set and projected stage records; they do not prove detection correctness or absence of false negatives.",
+    "Stage input projection emits each non-empty verified record payload followed by LF and omits empty-line frames; the exact capture evidence hash and projection hash are recorded separately.",
+    "Correspondence uses only explicit opaque link keys from the pipeline bundle; ambiguity and missing links are never resolved by content or position.",
+    "Coincident telemetry observations and detection-outcome changes are correlation, not causal attribution or incident proof.",
+    "Backend version, executable hash and rule-set hashes are consistency identities, not signatures, provenance authentication or proof of trustworthiness.",
+    "Bubblewrap isolation limits filesystem, network, PID, user-namespace and resource exposure for this configured profile; it is not a complete sandbox, does not protect against kernel or user-namespace vulnerabilities, and does not prove the backend trustworthy.",
+    "Execution profile metadata records the configured isolation mechanism and limits; it is consistency metadata, not an attestation or signature, and a malicious backend can fabricate valid-looking detection output.",
+    "No raw event payloads, backend paths, logs or diagnostics are copied into manifests or comparison reports.",
+];
+
 const DETECTION_LIMITATIONS: &[&str] = &[
     "Detection outcome manifests describe the external backend's observed output for the tested rule set and projected stage records; they do not prove detection correctness or absence of false negatives.",
     "Stage input projection emits each non-empty verified record payload followed by LF and omits empty-line frames; the exact capture evidence hash and projection hash are recorded separately.",
@@ -103,6 +124,8 @@ const DETECTION_LIMITATIONS: &[&str] = &[
     "Zircolite is a trusted local executable selected by the operator; AEGISRANGE does not sandbox arbitrary backend processes.",
     "No raw event payloads, backend paths, logs or diagnostics are copied into manifests or comparison reports.",
 ];
+
+const COMPARE_ISOLATED_LIMITATION: &str = "At least one stage outcome used optional Bubblewrap isolation; execution profile metadata is consistency metadata, not an attestation, and correlation remains observational not causal.";
 
 #[derive(Debug)]
 pub enum DetectionError {
@@ -261,6 +284,8 @@ pub struct DetectionOutcome {
     pub rules: Vec<DetectionRuleOutcome>,
     pub diagnostics: Vec<String>,
     pub limitations: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub execution_profile: Option<DetectionExecutionProfile>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -731,11 +756,19 @@ struct TempDirGuard {
 
 impl TempDirGuard {
     fn create() -> Result<Self, DetectionError> {
-        let base = std::env::temp_dir();
+        Self::create_in(&std::env::temp_dir(), "aegis-detection")
+    }
+
+    fn create_in(base: &Path, prefix: &str) -> Result<Self, DetectionError> {
+        if !base.is_dir() {
+            return Err(DetectionError::io(format!(
+                "private temp base directory is unavailable: {base:?}"
+            )));
+        }
         let random = random_bytes();
         for attempt in 0..1000u64 {
             let nonce = u64::from_le_bytes(random) ^ attempt ^ std::process::id() as u64;
-            let path = base.join(format!("aegis-detection-{nonce:016x}-{attempt}"));
+            let path = base.join(format!("{prefix}-{nonce:016x}-{attempt}"));
             match create_private_dir(&path) {
                 Ok(()) => return Ok(Self { path }),
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
@@ -766,9 +799,39 @@ fn create_private_dir(path: &Path) -> io::Result<()> {
     }
 }
 
+fn force_remove_tree(path: &Path) {
+    #[cfg(unix)]
+    fn make_accessible(path: &Path) {
+        use std::os::unix::fs::PermissionsExt;
+        let Ok(metadata) = fs::symlink_metadata(path) else {
+            return;
+        };
+        if metadata.file_type().is_symlink() {
+            return;
+        }
+        let mode = if metadata.is_dir() { 0o700 } else { 0o600 };
+        let _ = fs::set_permissions(path, fs::Permissions::from_mode(mode));
+        if metadata.is_dir()
+            && let Ok(entries) = fs::read_dir(path)
+        {
+            for entry in entries.flatten() {
+                make_accessible(&entry.path());
+            }
+        }
+    }
+    #[cfg(unix)]
+    make_accessible(path);
+    let _ = fs::remove_dir_all(path);
+    if path.exists() {
+        #[cfg(unix)]
+        make_accessible(path);
+        let _ = fs::remove_dir_all(path);
+    }
+}
+
 impl Drop for TempDirGuard {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
+        force_remove_tree(&self.path);
     }
 }
 
@@ -956,6 +1019,186 @@ fn terminate_process_tree(child: &mut std::process::Child) {
     let _ = child.wait();
 }
 
+fn workspace_stats(root: &Path, max_entries: u64) -> Result<(u64, u64), String> {
+    let mut files = 0u64;
+    let mut bytes = 0u64;
+    let mut entries_count = 0u64;
+    let mut stack = vec![(root.to_path_buf(), 0usize)];
+    while let Some((dir, depth)) = stack.pop() {
+        if depth > 32 {
+            return Err("backend sandbox workspace exceeds maximum directory depth".to_owned());
+        }
+        let entries = fs::read_dir(&dir)
+            .map_err(|error| format!("cannot inspect sandbox workspace: {error}"))?;
+        for entry in entries {
+            entries_count = entries_count.saturating_add(1);
+            if entries_count > max_entries {
+                return Err("backend exceeded sandbox workspace entry count limit".to_owned());
+            }
+            let entry =
+                entry.map_err(|error| format!("cannot inspect sandbox workspace: {error}"))?;
+            let path = entry.path();
+            let metadata = fs::symlink_metadata(&path)
+                .map_err(|error| format!("cannot inspect sandbox workspace entry: {error}"))?;
+            if metadata.file_type().is_symlink() {
+                continue;
+            }
+            if metadata.is_dir() {
+                stack.push((path, depth + 1));
+            } else if metadata.is_file() {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::MetadataExt;
+                    if metadata.nlink() > 1 {
+                        return Err(
+                            "backend created a hardlinked file in sandbox workspace".to_owned()
+                        );
+                    }
+                }
+                files = files.saturating_add(1);
+                bytes = bytes.saturating_add(metadata.len());
+            } else {
+                return Err("backend created a special file in sandbox workspace".to_owned());
+            }
+        }
+    }
+    Ok((files, bytes))
+}
+
+fn workspace_limit_violation(root: &Path, limits: &DetectionIsolationLimits) -> Option<String> {
+    match workspace_stats(root, limits.max_workspace_files) {
+        Ok((files, bytes)) => {
+            if files > limits.max_workspace_files {
+                Some("backend exceeded sandbox workspace file count limit".to_owned())
+            } else if bytes > limits.workspace_bytes {
+                Some("backend exceeded sandbox workspace byte size limit".to_owned())
+            } else {
+                None
+            }
+        }
+        Err(message) => Some(message),
+    }
+}
+
+fn reject_workspace_symlinks(root: &Path) -> Result<(), DetectionError> {
+    let mut stack = vec![(root.to_path_buf(), 0usize)];
+    while let Some((dir, depth)) = stack.pop() {
+        if depth > 32 {
+            return Err(DetectionError::execution(
+                "sandbox workspace exceeds maximum directory depth",
+            ));
+        }
+        let entries = fs::read_dir(&dir).map_err(|error| {
+            DetectionError::execution(format!("cannot inspect sandbox workspace: {error}"))
+        })?;
+        for entry in entries {
+            let entry = entry.map_err(|error| {
+                DetectionError::execution(format!("cannot inspect sandbox workspace: {error}"))
+            })?;
+            let path = entry.path();
+            let metadata = fs::symlink_metadata(&path).map_err(|error| {
+                DetectionError::execution(format!(
+                    "cannot inspect sandbox workspace entry: {error}"
+                ))
+            })?;
+            if metadata.file_type().is_symlink() {
+                return Err(DetectionError::execution(
+                    "sandbox backend created a symlink in its workspace",
+                ));
+            }
+            if metadata.is_dir() {
+                stack.push((path, depth + 1));
+            } else if metadata.is_file() {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::MetadataExt;
+                    if metadata.nlink() > 1 {
+                        return Err(DetectionError::execution(
+                            "sandbox backend created a hardlinked file in its workspace",
+                        ));
+                    }
+                }
+            } else {
+                return Err(DetectionError::execution(
+                    "sandbox backend created a special file in its workspace",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn file_consistency_hash(path: &Path) -> Result<String, DetectionError> {
+    let metadata = fs::symlink_metadata(path).map_err(|error| {
+        DetectionError::io(format!("cannot inspect input consistency file: {error}"))
+    })?;
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        return Err(DetectionError::execution(
+            "cold sandbox input file is not a regular non-symlink file",
+        ));
+    }
+    let mut file = File::open(path).map_err(|error| {
+        DetectionError::io(format!("cannot open input consistency file: {error}"))
+    })?;
+    let mut hasher = blake3::Hasher::new();
+    let mut buffer = [0u8; 65536];
+    loop {
+        let read = file.read(&mut buffer).map_err(|error| {
+            DetectionError::io(format!("cannot read input consistency file: {error}"))
+        })?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(format!("blake3:{}", hasher.finalize().to_hex()))
+}
+
+fn ensure_distinct_workspace_filesystem(
+    work_root: &Path,
+    input_dir: &Path,
+    backend: &Path,
+    ruleset_path: &Path,
+) -> Result<(), DetectionError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let root_dev = fs::metadata(work_root)
+            .map_err(|error| {
+                DetectionError::io(format!("cannot inspect sandbox workspace: {error}"))
+            })?
+            .dev();
+        for path in [
+            input_dir.to_path_buf(),
+            backend.to_path_buf(),
+            ruleset_path.to_path_buf(),
+        ] {
+            let dev = fs::metadata(&path)
+                .map_err(|error| {
+                    DetectionError::io(format!("cannot inspect read-only sandbox path: {error}"))
+                })?
+                .dev();
+            if dev == root_dev {
+                return Err(DetectionError::execution(
+                    "sandbox workspace must be on a separate filesystem from read-only inputs and backend",
+                ));
+            }
+        }
+        if let Some(parent) = backend.parent() {
+            let internal = parent.join("_internal");
+            if let Ok(metadata) = fs::metadata(&internal)
+                && metadata.is_dir()
+                && metadata.dev() == root_dev
+            {
+                return Err(DetectionError::execution(
+                    "sandbox workspace must be on a separate filesystem from backend runtime files",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run_process(
     executable: &Path,
@@ -965,6 +1208,7 @@ fn run_process(
     stderr_path: &Path,
     timeout_seconds: u64,
     watched_outputs: &[(&Path, usize)],
+    workspace_guard: Option<(&Path, &DetectionIsolationLimits)>,
 ) -> Result<i32, DetectionError> {
     let stdout_file = create_temp_file(stdout_path)?;
     let stderr_file = create_temp_file(stderr_path)?;
@@ -991,6 +1235,12 @@ fn run_process(
         .map_err(|error| DetectionError::execution(format!("cannot spawn backend: {error}")))?;
     let deadline = Instant::now() + Duration::from_secs(timeout_seconds.max(1));
     loop {
+        if let Some((root, limits)) = workspace_guard
+            && let Some(message) = workspace_limit_violation(root, limits)
+        {
+            terminate_process_tree(&mut child);
+            return Err(DetectionError::execution(message));
+        }
         if output_too_large(watched_outputs) {
             terminate_process_tree(&mut child);
             return Err(DetectionError::execution(
@@ -1026,6 +1276,20 @@ fn read_output_file(
     label: &str,
     execution_error: bool,
 ) -> Result<Vec<u8>, DetectionError> {
+    let reject = |message: String| {
+        if execution_error {
+            DetectionError::execution(message)
+        } else {
+            DetectionError::outcome(message)
+        }
+    };
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
+            return Err(reject(format!("{label} is not a regular non-symlink file")));
+        }
+        Ok(_) => {}
+        Err(error) => return Err(reject(format!("cannot access {label}: {error}"))),
+    }
     match read_regular_bounded_result(path, max, label) {
         Ok(bytes) => Ok(bytes),
         Err(message) => Err(if execution_error {
@@ -1308,13 +1572,14 @@ pub fn detection_read_outcome(path: &Path) -> Result<DetectionOutcome, Detection
         JsonValue::Object(object) => object,
         _ => return Err(DetectionError::outcome("outcome must be a JSON object")),
     };
-    reject_unknown_outcome(object)?;
     let outcome_contract = expect_string_out(object, "outcome_contract")?.to_owned();
-    if outcome_contract != DETECTION_OUTCOME_CONTRACT {
+    let is_v2 = outcome_contract == DETECTION_OUTCOME_CONTRACT_V2;
+    if outcome_contract != DETECTION_OUTCOME_CONTRACT && !is_v2 {
         return Err(DetectionError::outcome(format!(
-            "unsupported outcome_contract; expected {DETECTION_OUTCOME_CONTRACT}"
+            "unsupported outcome_contract; expected {DETECTION_OUTCOME_CONTRACT} or {DETECTION_OUTCOME_CONTRACT_V2}"
         )));
     }
+    reject_unknown_outcome(object, is_v2)?;
     let declared_id = expect_string_out(object, "outcome_id")?.to_owned();
     if !is_prefixed_id(&declared_id, "out_") {
         return Err(DetectionError::outcome(
@@ -1493,6 +1758,11 @@ pub fn detection_read_outcome(path: &Path) -> Result<DetectionOutcome, Detection
     }
     let diagnostics = json_string_array_out(object, "diagnostics")?;
     let limitations = json_string_array_out(object, "limitations")?;
+    let execution_profile = if is_v2 {
+        Some(parse_execution_profile(object)?)
+    } else {
+        None
+    };
     let backend_name = expect_string_out(object, "backend_name")?.to_owned();
     let backend_version = expect_string_out(object, "backend_version")?.to_owned();
     let backend_config_hash = expect_string_out(object, "backend_config_hash")?.to_owned();
@@ -1567,12 +1837,17 @@ pub fn detection_read_outcome(path: &Path) -> Result<DetectionOutcome, Detection
         rules,
         diagnostics,
         limitations,
+        execution_profile,
     })
 }
 
-fn reject_unknown_outcome(object: &BTreeMap<String, JsonValue>) -> Result<(), DetectionError> {
+fn reject_unknown_outcome(
+    object: &BTreeMap<String, JsonValue>,
+    is_v2: bool,
+) -> Result<(), DetectionError> {
     for key in object.keys() {
-        if !OUTCOME_FIELDS.contains(&key.as_str()) {
+        let known = OUTCOME_FIELDS.contains(&key.as_str()) || (is_v2 && key == "execution_profile");
+        if !known {
             return Err(DetectionError::outcome(format!(
                 "unknown field in outcome: {}",
                 bounded_text(key, 64)
@@ -1586,7 +1861,160 @@ fn reject_unknown_outcome(object: &BTreeMap<String, JsonValue>) -> Result<(), De
             )));
         }
     }
+    if is_v2 && !object.contains_key("execution_profile") {
+        return Err(DetectionError::outcome(
+            "missing field in outcome: execution_profile",
+        ));
+    }
     Ok(())
+}
+
+fn expect_bool_out(
+    object: &BTreeMap<String, JsonValue>,
+    key: &str,
+) -> Result<bool, DetectionError> {
+    match object.get(key) {
+        Some(JsonValue::Bool(value)) => Ok(*value),
+        _ => Err(DetectionError::outcome(format!(
+            "outcome field {key} must be a boolean"
+        ))),
+    }
+}
+
+fn parse_isolation_limits_value(
+    value: &JsonValue,
+    context: &str,
+) -> Result<DetectionIsolationLimits, DetectionError> {
+    let object = value
+        .as_object()
+        .ok_or_else(|| DetectionError::outcome(format!("{context} must be an object")))?;
+    let fields = [
+        "cpu_seconds",
+        "memory_bytes",
+        "file_size_bytes",
+        "open_files",
+        "max_processes",
+        "workspace_bytes",
+        "max_workspace_files",
+    ];
+    reject_unknown_subset(object, &fields, context)?;
+    let get = |key: &str| -> Result<u64, DetectionError> {
+        object
+            .get(key)
+            .and_then(JsonValue::as_number)
+            .and_then(|number| number.as_u64())
+            .ok_or_else(|| {
+                DetectionError::outcome(format!("{context}.{key} must be an unsigned integer"))
+            })
+    };
+    let limits = DetectionIsolationLimits {
+        cpu_seconds: get("cpu_seconds")?,
+        memory_bytes: get("memory_bytes")?,
+        file_size_bytes: get("file_size_bytes")?,
+        open_files: get("open_files")?,
+        max_processes: get("max_processes")?,
+        workspace_bytes: get("workspace_bytes")?,
+        max_workspace_files: get("max_workspace_files")?,
+    };
+    limits.validate().map_err(DetectionError::outcome)?;
+    Ok(limits)
+}
+
+fn parse_execution_profile(
+    object: &BTreeMap<String, JsonValue>,
+) -> Result<DetectionExecutionProfile, DetectionError> {
+    let profile_value = object
+        .get("execution_profile")
+        .ok_or_else(|| DetectionError::outcome("missing outcome execution_profile"))?;
+    let profile = profile_value
+        .as_object()
+        .ok_or_else(|| DetectionError::outcome("execution_profile must be an object"))?;
+    let fields = [
+        "isolation",
+        "mechanism",
+        "mechanism_version",
+        "resource_mechanism",
+        "resource_mechanism_version",
+        "profile",
+        "filesystem_model",
+        "network_model",
+        "private_tmp",
+        "network_isolated",
+        "wall_timeout_seconds",
+        "resource_limits",
+    ];
+    reject_unknown_subset(profile, &fields, "execution_profile")?;
+    for field in fields {
+        if !profile.contains_key(field) {
+            return Err(DetectionError::outcome(format!(
+                "missing field in execution_profile: {field}"
+            )));
+        }
+    }
+    let text = |key: &str| -> Result<String, DetectionError> {
+        let value = expect_string_out(profile, key)?;
+        if value.is_empty()
+            || value.len() > 128
+            || value.bytes().any(|byte| byte < 0x20 || byte == 0x7f)
+        {
+            return Err(DetectionError::outcome(format!(
+                "execution_profile {key} is invalid"
+            )));
+        }
+        Ok(value.to_owned())
+    };
+    let isolation = text("isolation")?;
+    let mechanism = text("mechanism")?;
+    let mechanism_version = text("mechanism_version")?;
+    let resource_mechanism = text("resource_mechanism")?;
+    let resource_mechanism_version = text("resource_mechanism_version")?;
+    let profile_id = text("profile")?;
+    let filesystem_model = text("filesystem_model")?;
+    let network_model = text("network_model")?;
+    if isolation != "isolated"
+        || mechanism != "bubblewrap"
+        || resource_mechanism != "prlimit"
+        || mechanism_version != SUPPORTED_BWRAP_VERSION
+        || resource_mechanism_version != SUPPORTED_PRLIMIT_VERSION
+        || profile_id != ISOLATION_PROFILE_BWRAP_V1
+        || filesystem_model != ISOLATED_FILESYSTEM_MODEL
+        || network_model != ISOLATED_NETWORK_MODEL
+    {
+        return Err(DetectionError::outcome(
+            "execution_profile contains unsupported isolation metadata",
+        ));
+    }
+    if !expect_bool_out(profile, "private_tmp")? || !expect_bool_out(profile, "network_isolated")? {
+        return Err(DetectionError::outcome(
+            "execution_profile isolation flags must be true for isolated mode",
+        ));
+    }
+    let wall_timeout_seconds = expect_u64_out(profile, "wall_timeout_seconds")?;
+    if wall_timeout_seconds == 0 || wall_timeout_seconds > 3600 {
+        return Err(DetectionError::outcome(
+            "execution_profile wall_timeout_seconds is out of bounds",
+        ));
+    }
+    let resource_limits = parse_isolation_limits_value(
+        profile
+            .get("resource_limits")
+            .ok_or_else(|| DetectionError::outcome("missing execution_profile resource_limits"))?,
+        "execution_profile.resource_limits",
+    )?;
+    Ok(DetectionExecutionProfile {
+        isolation,
+        mechanism,
+        mechanism_version,
+        resource_mechanism,
+        resource_mechanism_version,
+        profile: profile_id,
+        filesystem_model,
+        network_model,
+        private_tmp: true,
+        network_isolated: true,
+        wall_timeout_seconds,
+        resource_limits,
+    })
 }
 
 fn reject_unknown_subset(
@@ -1707,6 +2135,95 @@ pub fn detection_run_with_timeout(
     backend_path: &Path,
     timeout_seconds: u64,
 ) -> Result<DetectionOutcome, DetectionError> {
+    let options = DetectionRunOptions {
+        timeout_seconds,
+        isolation: DetectionIsolationMode::Trusted,
+        limits: DetectionIsolationLimits::default(),
+    };
+    detection_run_with_options(
+        experiment_path,
+        stage_id,
+        outcome_path,
+        backend_path,
+        &options,
+    )
+}
+
+fn probe_isolation_tool_version(
+    tool_path: &Path,
+    label: &str,
+    temp_root: &Path,
+) -> Result<String, DetectionError> {
+    let stdout_path = temp_root.join(format!("probe-{label}.stdout"));
+    let stderr_path = temp_root.join(format!("probe-{label}.stderr"));
+    let watched = [
+        (stdout_path.as_path(), 64 * 1024),
+        (stderr_path.as_path(), 64 * 1024),
+    ];
+    let exit = run_process(
+        tool_path,
+        &[OsString::from("--version")],
+        temp_root,
+        &stdout_path,
+        &stderr_path,
+        5,
+        &watched,
+        None,
+    )
+    .map_err(|error| {
+        DetectionError::execution(format!("isolation unavailable: {label}: {error}"))
+    })?;
+    let stdout = read_output_file(
+        &stdout_path,
+        64 * 1024,
+        "isolation helper version stdout",
+        true,
+    )
+    .map_err(|error| {
+        DetectionError::execution(format!("isolation unavailable: {label}: {error}"))
+    })?;
+    let _ = read_output_file(
+        &stderr_path,
+        64 * 1024,
+        "isolation helper version stderr",
+        true,
+    )
+    .map_err(|error| {
+        DetectionError::execution(format!("isolation unavailable: {label}: {error}"))
+    })?;
+    if exit != 0 {
+        return Err(DetectionError::execution(format!(
+            "isolation unavailable: {label} --version exited with status {exit}"
+        )));
+    }
+    String::from_utf8(stdout).map_err(|_| {
+        DetectionError::execution(format!(
+            "isolation unavailable: {label} version is not UTF-8"
+        ))
+    })
+}
+
+pub fn detection_run_with_options(
+    experiment_path: &Path,
+    stage_id: &str,
+    outcome_path: &Path,
+    backend_path: &Path,
+    options: &DetectionRunOptions,
+) -> Result<DetectionOutcome, DetectionError> {
+    if options.timeout_seconds == 0 {
+        return Err(DetectionError::execution(
+            "timeout must be at least one second",
+        ));
+    }
+    if options.timeout_seconds > 3600 {
+        return Err(DetectionError::execution(
+            "timeout must not exceed 3600 seconds",
+        ));
+    }
+    options
+        .limits
+        .validate()
+        .map_err(DetectionError::execution)?;
     let loaded = load_experiment(experiment_path)?;
     let stage = loaded
         .pipeline
@@ -1716,17 +2233,58 @@ pub fn detection_run_with_timeout(
         .ok_or_else(|| {
             DetectionError::outcome("requested stage is not present in the pipeline bundle")
         })?;
-    if timeout_seconds == 0 {
-        return Err(DetectionError::execution(
-            "timeout must be at least one second",
-        ));
-    }
     let (backend, backend_hash) = validate_backend_executable(backend_path)?;
     check_outcome_target_conflicts(&loaded, &backend, outcome_path)?;
+    let isolated = options.isolation == DetectionIsolationMode::Isolated;
     let temp = TempDirGuard::create()?;
-    let input_path = temp.path.join("input.jsonl");
+    let work_guard = if isolated {
+        Some(
+            TempDirGuard::create_in(Path::new("/dev/shm"), "aegis-detection-work")
+                .map_err(|error| DetectionError::execution(error.to_string()))?,
+        )
+    } else {
+        None
+    };
+    let tools = if isolated {
+        Some(discover_isolation_tools().map_err(DetectionError::execution)?)
+    } else {
+        None
+    };
+    let (input_dir, work_root, tmp_host) = if isolated {
+        let input_dir = temp.path.join("input");
+        create_private_dir(&input_dir).map_err(|error| {
+            DetectionError::io(format!("cannot create sandbox input directory: {error}"))
+        })?;
+        let work_root = work_guard
+            .as_ref()
+            .expect("isolated work guard present")
+            .path
+            .clone();
+        let tmp_host = work_root.join("tmp");
+        create_private_dir(&tmp_host).map_err(|error| {
+            DetectionError::io(format!("cannot create sandbox tmp directory: {error}"))
+        })?;
+        ensure_distinct_workspace_filesystem(
+            &work_root,
+            &input_dir,
+            &backend,
+            &loaded.ruleset_path,
+        )?;
+        (input_dir, work_root, tmp_host)
+    } else {
+        (temp.path.clone(), temp.path.clone(), temp.path.join("tmp"))
+    };
+    let input_path = if isolated {
+        input_dir.join("input.jsonl")
+    } else {
+        temp.path.join("input.jsonl")
+    };
+    let rules_path = if isolated {
+        input_dir.join("rules.yml")
+    } else {
+        temp.path.join("rules.yml")
+    };
     let projection = project_stage(stage, Some(&input_path))?;
-    let rules_path = temp.path.join("rules.yml");
     {
         let mut rules_file = create_temp_file(&rules_path)?;
         rules_file
@@ -1737,16 +2295,100 @@ pub fn detection_run_with_timeout(
                 DetectionError::io(format!("cannot write temp rules copy: {error}"))
             })?;
     }
+    let (input_consistency_before, rules_consistency_before) = if isolated {
+        (
+            Some(file_consistency_hash(&input_path)?),
+            Some(file_consistency_hash(&rules_path)?),
+        )
+    } else {
+        (None, None)
+    };
+    let tool_versions = if isolated {
+        let tools = tools.as_ref().expect("tools present for isolated mode");
+        let bwrap_version = probe_isolation_tool_version(&tools.bwrap, "bwrap", &temp.path)?;
+        let prlimit_version = probe_isolation_tool_version(&tools.prlimit, "prlimit", &temp.path)?;
+        Some(
+            parse_tool_versions(&bwrap_version, &prlimit_version).map_err(|error| {
+                DetectionError::execution(format!("isolation unavailable: {error}"))
+            })?,
+        )
+    } else {
+        None
+    };
+    let backend_inside = Path::new("/opt/zircolite").join(
+        backend
+            .file_name()
+            .ok_or_else(|| DetectionError::execution("backend executable has no file name"))?,
+    );
+    let text_arg = |value: &str| OsString::from(value);
+    let path_arg = |path: &Path, sandbox: &str| -> OsString {
+        if isolated {
+            OsString::from(sandbox)
+        } else {
+            path.as_os_str().to_os_string()
+        }
+    };
+    let run_backend = |backend_args: &[OsString],
+                       stdout_path: &Path,
+                       stderr_path: &Path,
+                       timeout: u64,
+                       watched: &[(&Path, usize)],
+                       guard: Option<(&Path, &DetectionIsolationLimits)>|
+     -> Result<i32, DetectionError> {
+        if let Some(tools) = tools.as_ref() {
+            let launch = build_isolated_launch(IsolatedLaunchInput {
+                tools,
+                backend: &backend,
+                work_host: &work_root,
+                tmp_host: &tmp_host,
+                input_host: &input_path,
+                rules_host: &rules_path,
+                backend_inside: &backend_inside,
+                backend_args,
+                limits: &options.limits,
+            })
+            .map_err(DetectionError::execution)?;
+            run_process(
+                &launch.executable,
+                &launch.args,
+                &temp.path,
+                stdout_path,
+                stderr_path,
+                timeout,
+                watched,
+                guard,
+            )
+        } else {
+            run_process(
+                &backend,
+                backend_args,
+                &temp.path,
+                stdout_path,
+                stderr_path,
+                timeout,
+                watched,
+                None,
+            )
+        }
+    };
     let version_stdout = temp.path.join("version.stdout");
     let version_stderr = temp.path.join("version.stderr");
-    let version_exit = run_process(
-        &backend,
-        &[OsString::from("--version")],
-        &temp.path,
+    let version_guard = if isolated {
+        Some((work_root.as_path(), &options.limits))
+    } else {
+        None
+    };
+    let version_watched = [
+        (version_stdout.as_path(), 64 * 1024),
+        (version_stderr.as_path(), 64 * 1024),
+    ];
+    let version_exit = run_backend(
+        &[text_arg("--version")],
         &version_stdout,
         &version_stderr,
         15,
-        &[],
+        &version_watched,
+        version_guard,
     )?;
     let _ = read_output_file(&version_stdout, 64 * 1024, "backend version stdout", true)?;
     let _ = read_output_file(&version_stderr, 64 * 1024, "backend version stderr", true)?;
@@ -1771,21 +2413,29 @@ pub fn detection_run_with_timeout(
             "backend version does not match required {DETECTION_BACKEND_VERSION}"
         )));
     }
-    let detections_path = temp.path.join("detections.json");
-    let performance_path = temp.path.join("performance.json");
+    let detections_path = if isolated {
+        work_root.join("detections.json")
+    } else {
+        temp.path.join("detections.json")
+    };
+    let performance_path = if isolated {
+        work_root.join("performance.json")
+    } else {
+        temp.path.join("performance.json")
+    };
     let scan_stdout = temp.path.join("scan.stdout");
     let scan_stderr = temp.path.join("scan.stderr");
     let args = vec![
-        OsString::from("-e"),
-        input_path.as_os_str().to_os_string(),
-        OsString::from("-j"),
-        OsString::from("-r"),
-        rules_path.as_os_str().to_os_string(),
-        OsString::from("-o"),
-        detections_path.as_os_str().to_os_string(),
-        OsString::from("--performance-json"),
-        performance_path.as_os_str().to_os_string(),
-        OsString::from("-q"),
+        text_arg("-e"),
+        path_arg(&input_path, "/input/input.jsonl"),
+        text_arg("-j"),
+        text_arg("-r"),
+        path_arg(&rules_path, "/input/rules.yml"),
+        text_arg("-o"),
+        path_arg(&detections_path, "/work/detections.json"),
+        text_arg("--performance-json"),
+        path_arg(&performance_path, "/work/performance.json"),
+        text_arg("-q"),
     ];
     let watched = [
         (scan_stdout.as_path(), MAX_DETECTION_BACKEND_OUTPUT_BYTES),
@@ -1793,15 +2443,33 @@ pub fn detection_run_with_timeout(
         (detections_path.as_path(), MAX_DETECTION_OUTPUT_FILE_BYTES),
         (performance_path.as_path(), MAX_DETECTION_PERFORMANCE_BYTES),
     ];
-    let exit_code = run_process(
-        &backend,
+    let scan_guard = if isolated {
+        Some((work_root.as_path(), &options.limits))
+    } else {
+        None
+    };
+    let exit_code = run_backend(
         &args,
-        &temp.path,
         &scan_stdout,
         &scan_stderr,
-        timeout_seconds,
+        options.timeout_seconds,
         &watched,
+        scan_guard,
     )?;
+    if isolated {
+        reject_workspace_symlinks(&work_root)?;
+        if let Some(message) = workspace_limit_violation(&work_root, &options.limits) {
+            return Err(DetectionError::execution(message));
+        }
+        if input_consistency_before.as_deref() != Some(file_consistency_hash(&input_path)?.as_str())
+            || rules_consistency_before.as_deref()
+                != Some(file_consistency_hash(&rules_path)?.as_str())
+        {
+            return Err(DetectionError::execution(
+                "read-only sandbox input or rules changed during execution",
+            ));
+        }
+    }
     let _ = read_output_file(
         &scan_stdout,
         MAX_DETECTION_BACKEND_OUTPUT_BYTES,
@@ -1865,14 +2533,47 @@ pub fn detection_run_with_timeout(
     if projection.empty_line_count > 0 {
         diagnostics.push("empty_line_frames_omitted_from_projection".to_owned());
     }
+    if isolated {
+        diagnostics.push("backend_isolation_bubblewrap".to_owned());
+    }
     let (_, rehashed_backend) = validate_backend_executable(&backend)?;
     if rehashed_backend != backend_hash {
         return Err(DetectionError::execution(
             "backend executable changed during execution",
         ));
     }
+    let execution_profile = if isolated {
+        let (bwrap_version, prlimit_version) = tool_versions
+            .as_ref()
+            .expect("tool versions present for isolated mode");
+        Some(DetectionExecutionProfile {
+            isolation: "isolated".to_owned(),
+            mechanism: "bubblewrap".to_owned(),
+            mechanism_version: bwrap_version.clone(),
+            resource_mechanism: "prlimit".to_owned(),
+            resource_mechanism_version: prlimit_version.clone(),
+            profile: ISOLATION_PROFILE_BWRAP_V1.to_owned(),
+            filesystem_model: ISOLATED_FILESYSTEM_MODEL.to_owned(),
+            network_model: ISOLATED_NETWORK_MODEL.to_owned(),
+            private_tmp: true,
+            network_isolated: true,
+            wall_timeout_seconds: options.timeout_seconds,
+            resource_limits: options.limits,
+        })
+    } else {
+        None
+    };
+    let limitations = if isolated {
+        ISOLATED_DETECTION_LIMITATIONS
+    } else {
+        DETECTION_LIMITATIONS
+    };
     let outcome = DetectionOutcome {
-        outcome_contract: DETECTION_OUTCOME_CONTRACT.to_owned(),
+        outcome_contract: if isolated {
+            DETECTION_OUTCOME_CONTRACT_V2.to_owned()
+        } else {
+            DETECTION_OUTCOME_CONTRACT.to_owned()
+        },
         outcome_id: String::new(),
         status: status.to_owned(),
         backend_name: DETECTION_BACKEND_NAME.to_owned(),
@@ -1900,10 +2601,8 @@ pub fn detection_run_with_timeout(
         rule_error_count: performance.rule_error_count,
         rules,
         diagnostics,
-        limitations: DETECTION_LIMITATIONS
-            .iter()
-            .map(|v| (*v).to_owned())
-            .collect(),
+        limitations: limitations.iter().map(|v| (*v).to_owned()).collect(),
+        execution_profile,
     };
     let (canonical, outcome) = canonical_outcome_body_and_serialize(&outcome)?;
     let mut atomic =
@@ -2130,6 +2829,7 @@ pub fn detection_compare(
     }
     let mut parsed_outcomes = BTreeMap::new();
     let mut executable_hash: Option<String> = None;
+    let mut execution_profile: Option<Option<DetectionExecutionProfile>> = None;
     let mut projections = BTreeMap::new();
     for stage in &loaded.pipeline.stages {
         let path = outcomes
@@ -2147,6 +2847,15 @@ pub fn detection_compare(
             Some(expected) if expected != &outcome.backend_executable_hash => {
                 return Err(DetectionError::outcome(
                     "outcome backend executable hash differs across stages",
+                ));
+            }
+            _ => {}
+        }
+        match &execution_profile {
+            None => execution_profile = Some(outcome.execution_profile.clone()),
+            Some(expected) if expected != &outcome.execution_profile => {
+                return Err(DetectionError::outcome(
+                    "outcome execution profile differs across stages",
                 ));
             }
             _ => {}
@@ -2279,6 +2988,13 @@ pub fn detection_compare(
             total_matches: outcome.total_matches,
         });
     }
+    let mut limitations: Vec<String> = DETECTION_LIMITATIONS
+        .iter()
+        .map(|v| (*v).to_owned())
+        .collect();
+    if matches!(&execution_profile, Some(Some(_))) {
+        limitations.push(COMPARE_ISOLATED_LIMITATION.to_owned());
+    }
     let report = DetectionComparisonReport {
         report_contract: DETECTION_COMPARISON_REPORT_CONTRACT.to_owned(),
         status: "compared".to_owned(),
@@ -2296,10 +3012,7 @@ pub fn detection_compare(
         rule_changes,
         rule_changes_truncated,
         telemetry_context,
-        limitations: DETECTION_LIMITATIONS
-            .iter()
-            .map(|v| (*v).to_owned())
-            .collect(),
+        limitations,
     };
     let rendered = serde_json::to_vec(&report)
         .map_err(|error| DetectionError::outcome(format!("cannot serialize report: {error}")))?;
@@ -2309,4 +3022,78 @@ pub fn detection_compare(
         ));
     }
     Ok(report)
+}
+
+#[cfg(test)]
+mod phase6_4_golden_tests {
+    use super::*;
+
+    #[test]
+    fn pinned_v2_isolated_outcome_manifest_hash_and_id() {
+        let outcome = DetectionOutcome {
+            outcome_contract: DETECTION_OUTCOME_CONTRACT_V2.to_owned(),
+            outcome_id: String::new(),
+            status: "complete".to_owned(),
+            backend_name: DETECTION_BACKEND_NAME.to_owned(),
+            backend_version: DETECTION_BACKEND_VERSION.to_owned(),
+            backend_config_hash: format!("blake3:{}", "1".repeat(64)),
+            backend_executable_hash: format!("blake3:{}", "2".repeat(64)),
+            backend_scan_status: "complete".to_owned(),
+            backend_exit_code: 0,
+            experiment_id: format!("det_{}", "3".repeat(32)),
+            experiment_hash: format!("blake3:{}", "4".repeat(64)),
+            pipeline_bundle_id: format!("bnd_{}", "5".repeat(32)),
+            pipeline_bundle_hash: format!("blake3:{}", "6".repeat(64)),
+            ruleset_hash: format!("blake3:{}", "7".repeat(64)),
+            stage_id: "stage-a".to_owned(),
+            ingestion_id: format!("ing_{}", "8".repeat(32)),
+            input_evidence_hash: format!("blake3:{}", "9".repeat(64)),
+            verification_level: "modern_source_verified".to_owned(),
+            input_projection_hash: format!("blake3:{}", "a".repeat(64)),
+            input_projection_bytes: 15,
+            record_count: 1,
+            empty_line_count: 0,
+            backend_reported_events: Some(1),
+            matched_rule_count: 0,
+            total_matches: 0,
+            rule_error_count: 0,
+            rules: Vec::new(),
+            diagnostics: vec![
+                "no_matches".to_owned(),
+                "backend_status_complete".to_owned(),
+                "backend_isolation_bubblewrap".to_owned(),
+            ],
+            limitations: vec!["fixed-limitation".to_owned()],
+            execution_profile: Some(DetectionExecutionProfile {
+                isolation: "isolated".to_owned(),
+                mechanism: "bubblewrap".to_owned(),
+                mechanism_version: "0.9.0".to_owned(),
+                resource_mechanism: "prlimit".to_owned(),
+                resource_mechanism_version: "util-linux 2.39.3".to_owned(),
+                profile: "aegis.sandbox.bubblewrap.v1".to_owned(),
+                filesystem_model: "minimal-readonly-root-private-work-private-tmp".to_owned(),
+                network_model: "unshared-network-namespace".to_owned(),
+                private_tmp: true,
+                network_isolated: true,
+                wall_timeout_seconds: 120,
+                resource_limits: DetectionIsolationLimits::default(),
+            }),
+        };
+        let (canonical, serialized) = canonical_outcome_body_and_serialize(&outcome).unwrap();
+        let mut body = match parse_json_value(&canonical).unwrap() {
+            JsonValue::Object(object) => object,
+            _ => unreachable!(),
+        };
+        body.remove("outcome_id");
+        let body_bytes = canonicalize_json_value(&JsonValue::Object(body)).unwrap();
+        let outcome_hash = detection_outcome_hash(&body_bytes);
+        assert_eq!(
+            outcome_hash,
+            "blake3:b8338c397e4edf4a86a75e1a3f1aa552d9cb8dad36c5823a3fbb4a153ebaba58"
+        );
+        assert_eq!(
+            serialized.outcome_id,
+            "out_7359248ffda129c5030be9f3654c587d"
+        );
+    }
 }
